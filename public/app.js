@@ -14,6 +14,9 @@ function check(){
  if(download.dataset.label!==label){download.dataset.label=label;download.textContent=label;if(label==='Download'){const icon=document.createElement('i');icon.className='fa-solid fa-arrow-down';icon.setAttribute('aria-hidden','true');download.append(' ',icon);}}
  $('download-hint').textContent=!idOk?'Enter a valid asset ID or Roblox asset URL.':!keyOk?'Roblox server authorization is not configured.':!token?'Waiting for verification.':'Ready to download authorized asset '+normalizeID(input.value)+'.';
  $('verification-recovery').hidden=verificationState!=='error'||locked;
+ const status=$('public-audio-status');
+ if(status){status.textContent=locked?'Processing request…':!configReady?'Checking server configuration…':!config.enabled?'Turnstile is not configured for this deployment. Set its site key and secret in the Vercel environment.':verificationState==='error'?'Verification failed. Retry below; check that the current hostname is allowed by Turnstile.':!idOk?'Enter a valid Roblox asset ID.':!token?'Waiting for Cloudflare verification…':'Verification passed. Public audio download is ready.';if(!configReady&&verificationState==='error')status.textContent='Could not load configuration. Use Retry verification.';}
+
 }
 function verificationStatus(state,message){verificationState=state;$('verify').textContent=message;check()}
 function queueVerification(delay=450,allowBusy=false){
