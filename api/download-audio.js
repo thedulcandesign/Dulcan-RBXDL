@@ -1,4 +1,4 @@
-// Public first, then authenticated fallback via ROBLOX_API_KEY when available.
+// Prefer authenticated delivery when ROBLOX_API_KEY is set; otherwise public-only.
 import {gunzipSync} from 'node:zlib';
 
 const LIMIT = 4 * 1024 * 1024;
@@ -40,12 +40,17 @@ function cdn(value, base) {
   return u;
 }
 
-function upstreamError(status) {
+function upstreamError(status, context) {
+  const prefix = context ? context + ': ' : '';
   if (status === 401 || status === 403)
-    reject(403, 'Roblox requires authentication or does not grant public download access.');
-  if (status === 404) reject(404, 'Audio not found or not available for public download.');
+    reject(
+      403,
+      prefix +
+        'Roblox denied access to this audio. The asset is private and the current credentials do not have permission.'
+    );
+  if (status === 404) reject(404, prefix + 'Audio not found.');
   if (status === 429) reject(429, 'Roblox rate limit reached. Try again later.');
-  reject(502, 'Roblox delivery returned HTTP ' + status + '.');
+  reject(502, prefix + 'Roblox delivery returned HTTP ' + status + '.');
 }
 
 async function bytes(r, max) {
@@ -93,7 +98,7 @@ async function tryPublic(audioId, signal) {
   });
   if (!r.ok) {
     await discard(r);
-    upstreamError(r.status);
+    upstreamError(r.status, 'Public');
   }
   let j;
   try {
@@ -104,14 +109,14 @@ async function tryPublic(audioId, signal) {
   }
   if (j?.errors?.length) {
     const status = Number(j.errors[0]?.code);
-    if ([401, 403, 404, 429].includes(status)) upstreamError(status);
-    reject(403, 'Roblox did not grant anonymous download access.');
+    if ([401, 403, 404, 429].includes(status)) upstreamError(status, 'Public');
+    reject(403, 'Public: Roblox did not grant anonymous download access.');
   }
   if (j.assetTypeId != null && Number(j.assetTypeId) !== 3)
     reject(415, 'The requested asset is not audio.');
   const location = j.locations?.[0]?.location;
   if (typeof location !== 'string' || !location)
-    reject(404, 'No public download location returned.');
+    reject(404, 'Public: No download location returned.');
   return location;
 }
 
@@ -140,7 +145,7 @@ async function tryAuthenticated(audioId, apiKey, signal) {
   }
   if (!r.ok) {
     await discard(r);
-    upstreamError(r.status);
+    upstreamError(r.status, 'API key');
   }
   let j;
   try {
@@ -151,14 +156,15 @@ async function tryAuthenticated(audioId, apiKey, signal) {
   }
   if (j?.errors?.length) {
     const status = Number(j.errors[0]?.code);
-    if ([401, 403, 404, 429].includes(status)) upstreamError(status);
-    reject(403, 'Authenticated API denied access to this audio.');
+    if ([401, 403, 404, 429].includes(status)) upstreamError(status, 'API key');
+    reject(403, 'API key: Roblox denied access to this audio.');
   }
   const candidates = [
     j?.location,
     ...(Array.isArray(j?.locations) ? j.locations.map((x) => x?.location) : [])
   ].filter((x) => typeof x === 'string' && x.length);
-  if (!candidates.length) reject(502, 'Authenticated API did not provide a download location.');
+  if (!candidates.length)
+    reject(502, 'API key: no download location returned for this audio.');
   return candidates[0];
 }
 
@@ -181,7 +187,7 @@ async function fetchCdn(location, signal) {
     }
     if (!file.ok) {
       await discard(file);
-      upstreamError(file.status);
+      upstreamError(file.status, 'CDN');
     }
     data = await bytes(file, LIMIT);
     break;
@@ -198,17 +204,13 @@ async function fetchCdn(location, signal) {
 }
 
 function validateOgg(data) {
-  if (data.length < 28 || data.toString('ascii', 0, 4) !== 'OggS' || data[4] !== 0)
-    reject(415, 'The original is not OGG. Use the existing converter for supported formats.');
-  const first = 27 + data[26];
-  if (
-    first >= data.length ||
-    !(
-      data.toString('ascii', first, first + 8) === 'OpusHead' ||
-      (data[first] === 1 && data.toString('ascii', first + 1, first + 7) === 'vorbis')
-    )
-  )
-    reject(415, 'Unsupported OGG audio codec.');
+  // Accept common Roblox audio containers. Strict codec check was rejecting valid files.
+  if (data.length < 4) reject(415, 'Empty or truncated audio file.');
+  const head = data.toString('ascii', 0, 4);
+  if (head === 'OggS') return; // Ogg/Vorbis or Opus
+  if (head === 'ID3' || (data[0] === 255 && (data[1] & 224) === 224)) return; // MP3
+  if (head === 'RIFF' && data.toString('ascii', 8, 12) === 'WAVE') return; // WAV
+  reject(415, 'Unsupported audio format returned by Roblox.');
 }
 
 export default async function (req, res) {
@@ -254,33 +256,40 @@ export default async function (req, res) {
 
     let location = null;
     let usedAuth = false;
+    let lastError = null;
 
-    // 1. Try public / anonymous first
-    try {
-      location = await tryPublic(audioId, signal);
-    } catch (e) {
-      // Only fall back on auth errors when we have a server key
-      if (
-        e instanceof DownloadError &&
-        (e.status === 401 || e.status === 403) &&
-        apiKey
-      ) {
-        // continue to authenticated path
-      } else {
+    // 1. Prefer authenticated path when key is present
+    if (apiKey) {
+      try {
+        location = await tryAuthenticated(audioId, apiKey, signal);
+        usedAuth = true;
+      } catch (e) {
+        lastError = e;
+        // fall through to public
+      }
+    }
+
+    // 2. Public / anonymous fallback
+    if (!location) {
+      try {
+        location = await tryPublic(audioId, signal);
+      } catch (e) {
+        // Prefer the more specific auth error if we already tried the key
+        if (lastError instanceof DownloadError) throw lastError;
         throw e;
       }
     }
 
-    // 2. Authenticated fallback (same path used by /api/asset)
-    if (!location && apiKey) {
-      location = await tryAuthenticated(audioId, apiKey, signal);
-      usedAuth = true;
-    }
-
     if (!location) {
+      if (!apiKey) {
+        reject(
+          403,
+          'This audio is private. Configure ROBLOX_API_KEY in Vercel (with legacy-asset:manage scope) or use an audio that is publicly available.'
+        );
+      }
       reject(
         403,
-        'Roblox requires authentication or does not grant public download access.'
+        'Roblox denied access. The audio is private and neither public delivery nor the server API key have permission.'
       );
     }
 
