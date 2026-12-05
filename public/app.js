@@ -82,10 +82,27 @@ async function requestAssetWithRetry(id,expectedType){
 $('download-form').onsubmit=async e=>{
  e.preventDefault();if(busy||cloudBusy||!config.enabled||!token)return;
  const id=normalizeID(input.value);if(!id||!config.robloxConfigured)return;
- const expectedType=$('expected-type').value;
+ let expectedType=$('expected-type').value;
  $('emote-info').hidden=true;input.value=id;busy=true;check();state('loading');
  $('loading').querySelector('p').textContent='Verifying asset security level';
- try{const infoPromise=lookupEmote(id).catch(()=>null);let downloaded;try{downloaded=await requestAssetWithRetry(id,expectedType)}catch(e){const info=await infoPromise;if(info&&['Emote','Animation'].includes(info.kind))displayEmote(info.kind+' · '+info.name,'Roblox did not deliver the motion file. Marketplace metadata does not grant download access.',id);throw e}const info=await infoPromise;await show(downloaded,info?.name||await remoteName(id),true);if(info&&['Emote','Animation'].includes(info.kind)&&$('emote-info').hidden)displayEmote(info.kind+' · '+info.name,'Asset received. Use the available preview or save the original file.',id)}
+ try{
+  $('loading').querySelector('p').textContent='Detecting asset type…';
+  let info=await lookupEmote(id).catch(()=>null);
+  if(info?.assetTypeId===3)expectedType='Audio';
+  if(!info){
+   try{const r=await fetch('/api/metadata?id='+encodeURIComponent(id),{signal:AbortSignal.timeout(4500),cache:'no-store'});if(r.ok){const j=await r.json();if(/^(audio|sound|3)$/i.test(String(j.type||'')))info={kind:'Audio',assetTypeId:3,name:j.name||'Audio '+id};if(info?.assetTypeId===3)expectedType='Audio'}}catch{}
+  }
+  if(normalizeID(input.value)!==id)throw Error('Asset ID changed. Please try again.');
+  $('loading').querySelector('p').textContent=expectedType==='Audio'?'Audio detected · requesting original sound…':'Requesting original asset…';
+  let downloaded;
+  try{downloaded=await requestAssetWithRetry(id,expectedType)}catch(e){
+   if(info?.kind==='Audio'||expectedType==='Audio'){displayEmote('Audio · '+(info?.name||id),/access denied|authorization/i.test(e.message)?'Audio identified successfully. Roblox denied delivery of the original file.':'Audio detected. The original file could not be retrieved.',null)}
+   else if(info&&['Emote','Animation'].includes(info.kind))displayEmote(info.kind+' · '+info.name,'Roblox did not deliver the motion file. Marketplace metadata does not grant download access.',id);
+   throw e
+  }
+  await show(downloaded,info?.name||await remoteName(id),true);
+  if(info&&['Emote','Animation'].includes(info.kind)&&$('emote-info').hidden)displayEmote(info.kind+' · '+info.name,'Asset received. Use the available preview or save the original file.',id)
+ }
  catch(e){error(e)}
  finally{busy=false;queueVerification(0)}
 };
