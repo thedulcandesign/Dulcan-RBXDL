@@ -8,6 +8,8 @@ function check(){
  if($('cloud-convert'))$('cloud-convert').disabled=locked||!token||!config.cloudConvertConfigured||!current||current.blob.size>2*1024*1024;
  input.disabled=locked;
  const download=$('download');download.disabled=locked||!config.enabled||!idOk||!keyOk||!token;
+ const publicAudio=$('public-audio-download');
+ if(publicAudio)publicAudio.disabled=locked||!config.enabled||!idOk||!token;
  const label=busy?'Downloading…':idOk&&config.enabled&&keyOk&&!token?'Verifying…':'Download';
  if(download.dataset.label!==label){download.dataset.label=label;download.textContent=label;if(label==='Download'){const icon=document.createElement('i');icon.className='fa-solid fa-arrow-down';icon.setAttribute('aria-hidden','true');download.append(' ',icon);}}
  $('download-hint').textContent=!idOk?'Enter a valid asset ID or Roblox asset URL.':!keyOk?'Roblox server authorization is not configured.':!token?'Waiting for verification.':'Ready to download authorized asset '+normalizeID(input.value)+'.';
@@ -105,6 +107,29 @@ $('download-form').onsubmit=async e=>{
  }
  catch(e){error(e)}
  finally{busy=false;queueVerification(0)}
+};
+$('public-audio-download').onclick=async()=>{
+ const id=normalizeID(input.value);
+ if(busy||cloudBusy||!config.enabled||!token||!/^[1-9]\d{0,19}$/.test(id))return;
+ busy=true;check();state('loading');
+ $('emote-info').hidden=true;
+ $('loading').querySelector('p').textContent='Checking anonymous public audio delivery…';
+ try{
+  const r=await fetch('/api/download-audio',{
+   method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({audioId:id,token}),cache:'no-store',signal:AbortSignal.timeout(40000)
+  });
+  if(!r.ok){
+   const j=await r.json().catch(()=>({}));
+   throw Error(typeof j.error==='string'?j.error:'Audio service returned HTTP '+r.status);
+  }
+  const blob=await r.blob();
+  if(await identify(blob,'audio')!=='ogg')throw Error('The returned file is not OGG audio.');
+  await show(blob,'roblox_audio_'+id,true);
+  save(blob,'roblox_audio_'+id+'.ogg');
+  $('convert-status').textContent='OGG download started.';
+ }catch(e){error(e)}
+ finally{busy=false;queueVerification(0);}
 };
 $('local').onchange=async()=>{try{let f=$('local').files[0];if(!f)return;if(f.size>20*1024*1024)throw Error('Local file limit: 20 MB');await show(f,f.name);$('local-status').textContent='Local file loaded';}catch(e){error(e)}};
 $('bulk-link').onclick=()=>{const panel=$('local-workbench');panel.open=true;panel.scrollIntoView({behavior:'smooth',block:'nearest'});};$('open-local').onclick=()=>{const panel=$('local-workbench');panel.open=true;$('local').click();};
