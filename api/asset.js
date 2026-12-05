@@ -48,6 +48,16 @@ async function downloadCDN(initial,id,signal){
  }
  throw new AssetError(502,'Too many Roblox CDN redirects.');
 }
+function isAllowedHostname(hostname){
+ if(!hostname||typeof hostname!=='string')return false;
+ const h=hostname.toLowerCase();
+ // Custom domains and common project aliases
+ if(h==='rbxdl.vercel.app'||h==='rbxdl-thedulcanzzz-1924s-projects.vercel.app')return true;
+ // Any Vercel deployment for this project (preview + production hashes)
+ if(h.endsWith('-thedulcanzzz-1924s-projects.vercel.app'))return true;
+ if(h.endsWith('.vercel.app')&&h.includes('rbxdl'))return true;
+ return false;
+}
 export default async function(req,res){
  res.setHeader('Cache-Control','private, no-store');res.setHeader('X-Content-Type-Options','nosniff');
  const fail=(s,error)=>res.status(s).json({error});
@@ -64,7 +74,7 @@ export default async function(req,res){
   const vr=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',body:new URLSearchParams({secret,response:token}),redirect:'error',signal:AbortSignal.timeout(10000)});
   if(!vr.ok)return fail(502,'Cloudflare unavailable.');
   const verify=await vr.json();
-  if(!verify.success||verify.action!=='asset_download'||!['rbxdl.vercel.app','rbxdl-thedulcanzzz-1924s-projects.vercel.app'].includes(verify.hostname))return fail(403,'Cloudflare verification failed. Click Retry check.');
+  if(!verify.success||verify.action!=='asset_download'||!isAllowedHostname(verify.hostname))return fail(403,'Cloudflare verification failed. Click Retry check.');
   const signal=AbortSignal.timeout(25000);
   const location=await resolveAsset(id,apiKey,expectedType,signal);
   const {data,host}=await downloadCDN(location,id,signal);
