@@ -1,0 +1,1 @@
+export default function(req,res){res.setHeader('Cache-Control','no-store');res.status(200).json({enabled:!!(process.env.TURNSTILE_SECRET_KEY&&process.env.TURNSTILE_SITE_KEY),sitekey:process.env.TURNSTILE_SITE_KEY||null,robloxConfigured:!!process.env.ROBLOX_API_KEY?.trim(),cloudConvertConfigured:!!process.env.CLOUDCONVERT_API_KEY?.trim()})}
