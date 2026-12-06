@@ -10,6 +10,7 @@ function check(){
  const download=$('download');download.disabled=locked||!config.enabled||!idOk||!keyOk||!token;
  const publicAudio=$('public-audio-download');
  if(publicAudio)publicAudio.disabled=locked||!config.enabled||!idOk||!token;
+ const listen=$('listen-audio');if(listen)listen.disabled=locked||!config.enabled||!idOk||!token;
  const label=busy?'Downloading…':idOk&&config.enabled&&keyOk&&!token?'Verifying…':'Download';
  if(download.dataset.label!==label){download.dataset.label=label;download.textContent=label;if(label==='Download'){const icon=document.createElement('i');icon.className='fa-solid fa-arrow-down';icon.setAttribute('aria-hidden','true');download.append(' ',icon);}}
  $('download-hint').textContent=!idOk?'Enter a valid asset ID or Roblox asset URL.':!keyOk?'Roblox server authorization is not configured.':!token?'Waiting for verification.':'Ready to download authorized asset '+normalizeID(input.value)+'.';
@@ -41,7 +42,7 @@ function queueVerification(delay=450,allowBusy=false){
 async function start(){if(configLoading)return;configLoading=true;try{const r=await fetch('/api/config',{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('Configuration unavailable');config=await r.json();configReady=true;$('roblox-status').textContent=config.robloxConfigured?'Server key configured':'Server key unavailable';$('service-mode').textContent=config.enabled?'Live authorized downloads':'Remote downloads unavailable';if(config.enabled)queueVerification(0);else verificationStatus('error','Remote verification is not configured.');}catch(e){configReady=false;verificationStatus('error','Remote verification unavailable. Retry.');}finally{configLoading=false;check();}}
 window.addEventListener('load',start);
 $('retry').onclick=()=>{if(configReady&&config.enabled)queueVerification(0);else start();};
-input.addEventListener('input',()=>{const n=normalizeID(input.value);if(n&&input.value!==n)input.value=n;if(n!==lastAssetID){lastAssetID=n;$('asset-inspection').hidden=true;$('emote-info').hidden=true;$('expected-type').value='';queueVerification(450)}else check();});
+input.addEventListener('input',()=>{const n=normalizeID(input.value);if(n&&input.value!==n)input.value=n;if(n!==lastAssetID){lastAssetID=n;clearAudioListen();$('asset-inspection').hidden=true;$('emote-info').hidden=true;$('expected-type').value='';queueVerification(450)}else check();});
 function state(s){for(const x of ['loading','error','result'])$(x).hidden=x!==s}
 function error(e){$('error-text').textContent=e.message||String(e);state('error')}
 
@@ -134,6 +135,33 @@ $('download-form').onsubmit=async e=>{
  catch(e){error(e)}
  finally{busy=false;queueVerification(0)}
 };
+let listenUrl=null;
+function clearAudioListen(){
+ const a=$('listen-player');if(!a)return;
+ a.pause();a.removeAttribute('src');a.load();if(listenUrl)URL.revokeObjectURL(listenUrl);listenUrl=null;
+ $('listen-panel').hidden=true;a.hidden=true;$('listen-status').textContent='';$('listen-title').textContent='';
+}
+const listenButton=$('listen-audio');
+if(listenButton){
+ listenButton.onclick=async()=>{
+  const id=normalizeID(input.value);
+  if(busy||cloudBusy||!config.enabled||!token||!/^[1-9]\d{0,19}$/.test(id))return;
+  clearAudioListen();$('audio').pause();busy=true;check();state('');$('emote-info').hidden=true;
+  const panel=$('listen-panel'),player=$('listen-player'),status=$('listen-status');
+  panel.hidden=false;$('listen-title').textContent='Audio '+id;$('listen-store').href='https://create.roblox.com/store/asset/'+id;
+  status.textContent='Looking for an available audio preview…';
+  try{
+   try{const m=await fetch('/api/metadata?id='+encodeURIComponent(id),{cache:'no-store',signal:AbortSignal.timeout(4500)});if(m.ok){const j=await m.json();if(j.type&&!/^(audio|sound|3)$/i.test(String(j.type)))throw Object.assign(Error('This asset is not audio.'),{notAudio:true});if(j.name)$('listen-title').textContent=j.name}}catch(e){if(e.notAudio)throw e}
+   const r=await fetch('/api/download-audio',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({audioId:id,token,preview:true}),cache:'no-store',signal:AbortSignal.timeout(40000)});
+   if(!r.ok){if(r.status===401||r.status===403||r.status===404)throw Error('Roblox did not provide playable public audio. Check the Creator Store preview.');const j=await r.json().catch(()=>({}));throw Error(j.error||'Audio preview unavailable.');}
+   const blob=await r.blob(),ext=await identify(blob,'audio');const mime={ogg:'audio/ogg',mp3:'audio/mpeg',wav:'audio/wav'}[ext];if(!mime)throw Error('Unsupported audio format.');
+   listenUrl=URL.createObjectURL(blob.slice(0,blob.size,mime));player.src=listenUrl;player.hidden=false;status.textContent='Audio ready. Press play to listen.';registerPersonalLoad();
+   try{await player.play();status.textContent='Audio preview ready.'}catch{}
+  }catch(e){status.textContent=e.message||'Audio preview unavailable.'}
+  finally{busy=false;queueVerification(0);}
+ };
+ $('listen-player').addEventListener('error',()=>{if(listenUrl)$('listen-status').textContent='Your browser could not play this audio. Check the Creator Store preview.'});
+}
 $('public-audio-download').onclick=async()=>{
  const id=normalizeID(input.value);
  if(busy||cloudBusy||!config.enabled||!token||!/^[1-9]\d{0,19}$/.test(id))return;
