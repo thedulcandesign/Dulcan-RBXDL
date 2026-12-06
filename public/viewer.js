@@ -1,7 +1,42 @@
 import {readAnimationRBXM,animationXML} from './rbxm-animation.js?v=14';
 import {parseCurveAnimation} from './curve-animation.js?v=13';
 import {decodeChunkedMesh,meshHeader} from './mesh-decoder.js?v=7';
-import * as T from 'three';import{GLTFLoader}from 'three/addons/loaders/GLTFLoader.js';import{FBXLoader}from 'three/addons/loaders/FBXLoader.js';import{OBJLoader}from 'three/addons/loaders/OBJLoader.js';import{GLTFExporter}from 'three/addons/exporters/GLTFExporter.js';import{OrbitControls}from 'three/addons/controls/OrbitControls.js';import{OBJExporter}from 'three/addons/exporters/OBJExporter.js';const $=id=>document.getElementById(id);let modelName='mesh';function exportName(name){return String(name||'mesh').replace(/\.(mesh|glb|obj|fbx|rbxm|rbxmx)$/i,'').replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g,'_').replace(/^[. ]+|[. ]+$/g,'').slice(0,160)||'mesh'}let scene,camera,renderer,controls,object,grid,kind,playing=false,time=0,last=0,parts=[],originalGeometry,mixer=null,clips=[],duration=4,modelRadius=1,activeView='Perspective',loadGeneration=0;const mat=()=>new T.MeshStandardMaterial({color:$('color').value,roughness:.65,side:T.DoubleSide,vertexColors:!!originalGeometry?.getAttribute('color')&&$('original').checked});export function sampleOBJ(){return new OBJExporter().parse(new T.Mesh(new T.IcosahedronGeometry(1,1)))}function clear(){if(object){scene.remove(object);object.traverse(o=>{if(o.material){for(let m of [].concat(o.material))m.dispose()}})}object=null;parts=[];mixer=null;clips=[];duration=4}function demo(){modelName='mesh';clear();let g=new T.IcosahedronGeometry(1.4,1),p=g.attributes.position,c=[];for(let i=0;i<p.count;i++)c.push(.6+.3*Math.sin(i),.35,.65+.3*Math.cos(i));g.setAttribute('color',new T.Float32BufferAttribute(c,3));setMesh(g)}function setMesh(g){clear();originalGeometry=g;object=new T.Mesh(g,mat());object.name=modelName;scene.add(object);let p=g.attributes.position;g.computeBoundingBox();$('details').textContent=p.count+' vertices · '+Math.floor((g.index?g.index.count:p.count)/3)+' triangles · '+g.boundingBox.getSize(new T.Vector3()).toArray().map(x=>x.toFixed(2)).join(' × ')+' studs';frame()}function rig(){modelName='animation';clear();object=new T.Group();const specs=[[0,1.65,0,.7,.85,.38],[0,2.35,0,.45,.45,.45],[-.55,1.55,0,.25,.8,.25],[.55,1.55,0,.25,.8,.25],[-.22,.55,0,.3,1,.3],[.22,.55,0,.3,1,.3]];for(let [x,y,z,w,h,d]of specs){let m=new T.Mesh(new T.BoxGeometry(w,h,d),new T.MeshStandardMaterial({color:0x8299b5}));m.position.set(x,y,z);object.add(m);parts.push(m)}scene.add(object);frame()}function updateClip(){const d=camera.position.distanceTo(controls.target),r=Math.max(modelRadius,1e-6),near=Math.max(r*1e-5,d-r*3,1e-7),far=Math.max(near*100,d+r*6,r*20);if(camera.near!==near||camera.far!==far){camera.near=near;camera.far=far;camera.updateProjectionMatrix()}}
+import * as T from 'three';import{GLTFLoader}from 'three/addons/loaders/GLTFLoader.js';import{FBXLoader}from 'three/addons/loaders/FBXLoader.js';import{OBJLoader}from 'three/addons/loaders/OBJLoader.js';import{GLTFExporter}from 'three/addons/exporters/GLTFExporter.js';import{OrbitControls}from 'three/addons/controls/OrbitControls.js';import{OBJExporter}from 'three/addons/exporters/OBJExporter.js';const $=id=>document.getElementById(id);let modelName='mesh';function exportName(name){return String(name||'mesh').replace(/\.(mesh|glb|obj|fbx|rbxm|rbxmx)$/i,'').replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g,'_').replace(/^[. ]+|[. ]+$/g,'').slice(0,160)||'mesh'}let scene,camera,renderer,controls,object,grid,kind,playing=false,time=0,last=0,parts=[],originalGeometry,mixer=null,clips=[],duration=4,modelRadius=1,activeView='Perspective',loadGeneration=0;const mat=()=>new T.MeshStandardMaterial({color:$('color').value,roughness:.65,side:T.DoubleSide,vertexColors:!!originalGeometry?.getAttribute('color')&&$('original').checked});export function sampleOBJ(){return new OBJExporter().parse(new T.Mesh(new T.IcosahedronGeometry(1,1)))}
+function countOBJPolygons(text){
+ const logical=text.replace(/\\\r?\n/g,' ');
+ let count=0;
+ for(const line of logical.split(/\r?\n/)){
+  const fields=line.split('#',1)[0].trim().split(/\s+/);
+  if(fields[0]==='f'&&fields.length>=4)count++;
+ }
+ return count;
+}
+function meshCounts(root,sourcePolygons=null){
+ let vertices=0,triangles=0,meshes=0;
+ root.traverse(o=>{
+  if(!o.isMesh||!o.geometry)return;
+  const g=o.geometry,p=g.getAttribute('position');
+  if(!p)return;
+  const copies=o.isInstancedMesh?o.count:1;
+  vertices+=p.count*copies;
+  triangles+=Math.floor((g.index?.count??p.count)/3)*copies;
+  meshes+=copies;
+ });
+ return {vertices,triangles,meshes,polygons:sourcePolygons??triangles};
+}
+function hideMeshStats(){const panel=$('mesh-stats');if(panel)panel.hidden=true;}
+function showMeshStats(root,sourcePolygons=null,source='mesh'){
+ const panel=$('mesh-stats');if(!panel)return;
+ const s=meshCounts(root,sourcePolygons);
+ if(!s.meshes){panel.hidden=true;return;}
+ for(const key of ['vertices','triangles','polygons','meshes']){
+  $('mesh-stat-'+key).textContent=s[key].toLocaleString();
+ }
+ $('mesh-stats-note').textContent=source==='obj'?'Polygons counted from original OBJ faces; triangles from the loaded mesh.':source==='fbx'?'Polygons shown after triangulation; original FBX face count is not available.':'Loaded triangulated geometry; each triangle is one polygon.';
+ panel.hidden=false;
+}
+
+function clear(){if(object){scene.remove(object);object.traverse(o=>{if(o.material){for(let m of [].concat(o.material))m.dispose()}})}object=null;parts=[];mixer=null;clips=[];duration=4}function demo(){modelName='mesh';clear();let g=new T.IcosahedronGeometry(1.4,1),p=g.attributes.position,c=[];for(let i=0;i<p.count;i++)c.push(.6+.3*Math.sin(i),.35,.65+.3*Math.cos(i));g.setAttribute('color',new T.Float32BufferAttribute(c,3));setMesh(g)}function setMesh(g){clear();originalGeometry=g;object=new T.Mesh(g,mat());object.name=modelName;scene.add(object);let p=g.attributes.position;g.computeBoundingBox();$('details').textContent=p.count+' vertices · '+Math.floor((g.index?g.index.count:p.count)/3)+' triangles · '+g.boundingBox.getSize(new T.Vector3()).toArray().map(x=>x.toFixed(2)).join(' × ')+' studs';showMeshStats(object);frame()}function rig(){hideMeshStats();modelName='animation';clear();object=new T.Group();const specs=[[0,1.65,0,.7,.85,.38],[0,2.35,0,.45,.45,.45],[-.55,1.55,0,.25,.8,.25],[.55,1.55,0,.25,.8,.25],[-.22,.55,0,.3,1,.3],[.22,.55,0,.3,1,.3]];for(let [x,y,z,w,h,d]of specs){let m=new T.Mesh(new T.BoxGeometry(w,h,d),new T.MeshStandardMaterial({color:0x8299b5}));m.position.set(x,y,z);object.add(m);parts.push(m)}scene.add(object);frame()}function updateClip(){const d=camera.position.distanceTo(controls.target),r=Math.max(modelRadius,1e-6),near=Math.max(r*1e-5,d-r*3,1e-7),far=Math.max(near*100,d+r*6,r*20);if(camera.near!==near||camera.far!==far){camera.near=near;camera.far=far;camera.updateProjectionMatrix()}}
 function frame(direction=activeView){
  if(!object)return;
  object.updateMatrixWorld(true);
@@ -30,16 +65,16 @@ R15:[['HumanoidRootPart',null,[0,2.1,0],null],['LowerTorso','HumanoidRootPart',[
 function makeRig(which){let root=new T.Group(),nodes=new Map();for(let [name,parent,pos,size] of rigSpec[which]){let node=new T.Group();node.name=name;node.position.set(...pos);node.userData.base=pos;nodes.set(name,node);(nodes.get(parent)||root).add(node);if(size){let mesh=new T.Mesh(new T.BoxGeometry(...size),new T.MeshStandardMaterial({color:0x8299b5,roughness:.65}));if(/Arm|Leg/.test(name))mesh.position.y=-size[1]*.35;node.add(mesh)}}return {root,nodes}}
 function xmlAnimation(text){let doc=new DOMParser().parseFromString(text,'application/xml');if(doc.querySelector('parsererror')||!doc.querySelector('Item[class="KeyframeSequence"]'))throw Error('Expected Roblox XML KeyframeSequence (.rbxmx), not binary .rbxm');let seq=doc.querySelector('Item[class="KeyframeSequence"]'),frames=[...seq.querySelectorAll('Item[class="Keyframe"]')];if(!frames.length||frames.length>10000)throw Error('Invalid keyframe count');const prop=(n,name)=>[...n.children].find(x=>x.tagName==='Properties')?.querySelector('[name="'+name+'"]');let names=new Set(frames.flatMap(f=>[...f.querySelectorAll('Item[class="Pose"]')].map(p=>prop(p,'Name')?.textContent)));let which=$('rig').value==='Auto'?(names.has('UpperTorso')?'R15':'R6'):$('rig').value;let {root,nodes}=makeRig(which),samples=new Map();for(let f of frames){let t=Number(prop(f,'Time')?.textContent);if(!Number.isFinite(t)||t<0)continue;for(let p of f.querySelectorAll('Item[class="Pose"]')){let node=nodes.get(prop(p,'Name')?.textContent),cf=prop(p,'CFrame');if(!node||!cf)continue;let get=k=>Number(cf.querySelector(k)?.textContent),xyz=['X','Y','Z'].map(get),r=['R00','R01','R02','R10','R11','R12','R20','R21','R22'].map(get);if(!xyz.concat(r).every(Number.isFinite))continue;let q=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().set(r[0],r[1],r[2],0,r[3],r[4],r[5],0,r[6],r[7],r[8],0,0,0,0,1)).normalize();if(!samples.has(node))samples.set(node,new Map());samples.get(node).set(t,{p:xyz.map((x,i)=>x+node.userData.base[i]),q:q.toArray()})}}
 let tracks=[];for(let [node,values] of samples){let sorted=[...values].sort((a,b)=>a[0]-b[0]);let times=sorted.map(x=>x[0]);tracks.push(new T.VectorKeyframeTrack(node.uuid+'.position',times,sorted.flatMap(x=>x[1].p)),new T.QuaternionKeyframeTrack(node.uuid+'.quaternion',times,sorted.flatMap(x=>x[1].q)))}if(!tracks.length)throw Error('No matching pose tracks for '+which);return {obj:root,animations:[new T.AnimationClip(prop(seq,'Name')?.textContent||'Roblox KeyframeSequence',-1,tracks)]}}
-async function parse(blob,ext){if(!blob||blob.size>20*1024*1024)throw Error('Maximum 20 MB');let a=await blob.arrayBuffer();if(ext==='rbxm'||ext==='rbxmx'){const text=ext==='rbxm'?animationXML(readAnimationRBXM(a)):new TextDecoder().decode(a);if(/<!DOCTYPE|<!ENTITY/i.test(text))throw Error('Unsupported XML declarations.');const doc=new DOMParser().parseFromString(text,'application/xml');if(doc.querySelector('parsererror'))throw Error('Invalid Roblox XML.');if(doc.querySelector('Item[class="CurveAnimation"]'))return parseCurveAnimation(doc,makeRig,$('rig').value);if(ext==='rbxm')throw Error('Unsupported binary animation');return xmlAnimation(text)}if(ext==='mesh'){const {version}=meshHeader(a),g=/^version [67]\.00$/.test(version)?await decodeChunkedMesh(a):meshGeometry(a);return {obj:new T.Mesh(g,new T.MeshStandardMaterial({color:0xffffff,vertexColors:!!g.getAttribute('color')})),animations:[]}}if(ext==='obj')return {obj:new OBJLoader().parse(new TextDecoder().decode(a)),animations:[]};if(ext==='glb'){let g=await new GLTFLoader().parseAsync(a,'');return {obj:g.scene,animations:g.animations}}if(ext==='fbx'){let obj=new FBXLoader().parse(a,'');return {obj,animations:obj.animations||[]}}throw Error('Unsupported 3D file')}
+async function parse(blob,ext){if(!blob||blob.size>20*1024*1024)throw Error('Maximum 20 MB');let a=await blob.arrayBuffer();if(ext==='rbxm'||ext==='rbxmx'){const text=ext==='rbxm'?animationXML(readAnimationRBXM(a)):new TextDecoder().decode(a);if(/<!DOCTYPE|<!ENTITY/i.test(text))throw Error('Unsupported XML declarations.');const doc=new DOMParser().parseFromString(text,'application/xml');if(doc.querySelector('parsererror'))throw Error('Invalid Roblox XML.');if(doc.querySelector('Item[class="CurveAnimation"]'))return parseCurveAnimation(doc,makeRig,$('rig').value);if(ext==='rbxm')throw Error('Unsupported binary animation');return xmlAnimation(text)}if(ext==='mesh'){const {version}=meshHeader(a),g=/^version [67]\.00$/.test(version)?await decodeChunkedMesh(a):meshGeometry(a);return {obj:new T.Mesh(g,new T.MeshStandardMaterial({color:0xffffff,vertexColors:!!g.getAttribute('color')})),animations:[]}}if(ext==='obj'){const text=new TextDecoder().decode(a);return {obj:new OBJLoader().parse(text),animations:[],sourcePolygons:countOBJPolygons(text)}};if(ext==='glb'){let g=await new GLTFLoader().parseAsync(a,'');return {obj:g.scene,animations:g.animations}}if(ext==='fbx'){let obj=new FBXLoader().parse(a,'');return {obj,animations:obj.animations||[]}}throw Error('Unsupported 3D file')}
 function glb(obj,animations=[]){return new Promise((resolve,reject)=>new GLTFExporter().parse(obj,b=>resolve(new Blob([b],{type:'model/gltf-binary'})),reject,{binary:true,animations}))}
 function download(blob,name){let a=document.createElement('a'),u=URL.createObjectURL(blob);a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),2000)}
 export async function convert(blob,ext,format,name){let {obj,animations}=await parse(blob,ext);if(name)obj.name=exportName(name);return format==='OBJ'?new Blob([new OBJExporter().parse(obj)]):glb(obj,animations)}
 function setKind(type){kind=type;$('viewer-title').textContent=type==='mesh'?'Mesh Preview':'Animation Preview';$('mesh-controls').hidden=type!=='mesh';$('anim-controls').hidden=$('playback').hidden=type!=='animation'}
 export async function loadAsset(blob,ext,name,auto=true){
  const generation=++loadGeneration;
- $('view-error').textContent='';$('preview-status').textContent='Loading '+String(ext).toUpperCase()+'…';
+ hideMeshStats();$('view-error').textContent='';$('preview-status').textContent='Loading '+String(ext).toUpperCase()+'…';
  try{
-  const {obj,animations}=await parse(blob,ext);
+  const {obj,animations,sourcePolygons}=await parse(blob,ext);
   if(generation!==loadGeneration||!$('viewer').open)return;
   if(auto)setKind(animations.length||ext==='rbxmx'?'animation':'mesh');
   clear();originalGeometry=null;activeView='Perspective';
@@ -56,13 +91,14 @@ export async function loadAsset(blob,ext,name,auto=true){
    }else if(kind==='animation')$('anim-details').textContent='No animation tracks in this file';
    else $('details').textContent=vertices.toLocaleString()+' vertices · '+triangles.toLocaleString()+' triangles';
    time=0;frame();
+   if(!['rbxm','rbxmx'].includes(ext))showMeshStats(object,sourcePolygons??null,ext);
   }
   $('preview-status').textContent='';$('view-error').textContent='';
  }catch(e){if(generation===loadGeneration){$('preview-status').textContent='';$('view-error').textContent=e.message||String(e)}throw e}
 }
 export function open(type,showDemo=true){
  ++loadGeneration;
- if(!renderer)init();clear();setKind(type);activeView='Perspective';originalGeometry=null;
+ hideMeshStats();if(!renderer)init();clear();setKind(type);activeView='Perspective';originalGeometry=null;
  $('view-error').textContent='';$('preview-status').textContent=showDemo?'':'Loading asset…';$('details').textContent='';playing=false;time=0;$('play').textContent='Play';$('scrub').max=4;
  if(showDemo){if(type==='mesh')demo();else{rig();$('anim-details').textContent='Sample rig · 4s · 6 joints'}}
  resize();

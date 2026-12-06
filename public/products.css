@@ -67,3 +67,12 @@
 .products-page #viewer :is(#preview-status,#view-error){font-size:12px;line-height:1.5;font-weight:500}
 
 .products-page #emote-info{margin:14px 0;padding:13px;border:1px solid var(--border2);border-radius:10px;background:var(--surface2);font:13px var(--sans)}.products-page #emote-info strong{font-size:14px;color:#d8caff}.products-page #emote-info p,.products-page #animation-note{font-size:12px;line-height:1.55;color:var(--muted2)}.products-page #emote-info button{font-size:12px;padding:8px 10px}.products-page #emote-market{color:#d8caff;font-size:12px}
+/* Geometry statistics inside the preview; scoped to the existing dark theme. */
+#mesh-stats{margin:10px 0;padding:11px;border:1px solid var(--border2,#433758);border-radius:10px;background:var(--surface2,#15101d)}
+#mesh-stats[hidden]{display:none}
+.mesh-stat-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.mesh-stat-grid>div{padding:9px 10px;background:#b59bff09;border:1px solid #b59bff24;border-radius:7px;min-width:0}
+.mesh-stat-grid span{display:block;font-size:11px;color:var(--muted2,#a89bb8)}
+.mesh-stat-grid strong{display:block;margin-top:4px;color:#e5dbff;font-size:clamp(14px,2vw,22px);font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#mesh-stats-note{display:block;margin-top:8px}
+@media(max-width:640px){.mesh-stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
