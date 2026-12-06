@@ -231,7 +231,8 @@ export default async function (req, res) {
     return fail(400, 'Invalid JSON.');
   }
 
-  const {audioId, token} = body || {};
+  const {audioId, token, preview} = body || {};
+  const previewOnly = preview === true;
   if (typeof audioId !== 'string' || !/^[1-9]\d{0,19}$/.test(audioId))
     return fail(400, 'Invalid audio ID.');
   if (typeof token !== 'string' || !token || token.length > 2048)
@@ -253,7 +254,7 @@ export default async function (req, res) {
       reject(403, 'Verification failed. Retry.');
 
     const signal = AbortSignal.timeout(25000);
-    const apiKey = process.env.ROBLOX_API_KEY?.trim();
+    const apiKey = previewOnly ? undefined : process.env.ROBLOX_API_KEY?.trim();
 
     let location = null;
     let usedAuth = false;
@@ -298,10 +299,11 @@ export default async function (req, res) {
     validateOgg(data);
     await incrementResourceCount();
 
-    res.setHeader('Content-Type', 'audio/ogg');
+    const format = data.toString('ascii',0,4)==='OggS' ? ['audio/ogg','ogg'] : data.toString('ascii',0,4)==='RIFF' ? ['audio/wav','wav'] : ['audio/mpeg','mp3'];
+    res.setHeader('Content-Type', previewOnly ? format[0] : 'audio/ogg');
     res.setHeader(
       'Content-Disposition',
-      'attachment; filename="roblox_audio_' + audioId + '.ogg"'
+      (previewOnly ? 'inline' : 'attachment') + '; filename="roblox_audio_' + audioId + '.' + (previewOnly ? format[1] : 'ogg') + '"'
     );
     res.setHeader('Content-Length', String(data.length));
     if (usedAuth) res.setHeader('X-RBXDL-Auth', '1');
