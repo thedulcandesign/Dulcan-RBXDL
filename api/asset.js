@@ -5,7 +5,7 @@ function validateCDN(value,id){
  let u;
  try{if(typeof value!=='string'||value.length>8192)throw Error();u=new URL(value)}catch{throw new AssetError(502,'Invalid Roblox download URL.')}
  const host=u.hostname.toLowerCase();
- if(u.protocol!=='https:'||u.username||u.password||u.port||!(/^(?:[a-z0-9-]+\.)+rbxcdn\.com$/i.test(host))){
+ if(u.protocol!=='https:'||u.username||u.password||u.port||!(host==='contentdelivery.roblox.com'||/^(?:[a-z0-9-]+\.)+rbxcdn\.com$/i.test(host))){
   console.warn(JSON.stringify({event:'asset_host_rejected',id,host:host.slice(0,253),protocol:u.protocol}));
   throw new AssetError(502,'Unrecognized asset host.');
  }
