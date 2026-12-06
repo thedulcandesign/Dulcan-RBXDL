@@ -1,6 +1,6 @@
 import {inspectAnimation,lookupEmote} from './emote.js?v=14';
 const $=id=>document.getElementById(id);const tags=(id,s)=>$(id).innerHTML=s.split('|').map(x=>'<span>'+x+'</span>').join('');tags('hero-tags','Models|Audio|Animations|Images|Decals|Mesh Parts|Accessories|Plugins|+ more');tags('types','Image|TShirt|Audio|Mesh|Model|Shirt|Pants|Decal|Head|Face|Gear|Badge|Animation|Hat|Torso|RightArm|LeftArm|Package|GamePass|Plugin|MeshPart|HairAccessory|FaceAccessory|NeckAccessory|ShoulderAccessory|FrontAccessory|BackAccessory|WaistAccessory|EarAccessory|EyeAccessory|EmoteAnimation|Video|TShirtAccessory|ShirtAccessory|PantsAccessory|JacketAccessory|SweaterAccessory|ShortsAccessory|DressSkirtAccessory|FontFamily|EyebrowAccessory|EyelashAccessory|DynamicHead');$('feature-grid').innerHTML=[['bolt','Instant download','Save local demo files in seconds.'],['shield','Secure by design','Verification-ready workflow.'],['cubes','All asset types','Designed for diverse creator resources.'],['star','100% Ad-Free with Key','Planned premium access.'],['globe','No install needed','Works in your browser.'],['code','Developer-friendly','Local mesh preview and OBJ export.']].map(([i,t,d])=>'<article class="tile"><i class="fa-solid fa-'+i+'"></i><h3>'+t+'</h3><p>'+d+'</p></article>').join('');$('steps').innerHTML=['Find your Asset ID','Paste it in','Save your file','Use it anywhere'].map((x,i)=>'<article class="tile"><div class="eyebrow">0'+(i+1)+'</div><h3>'+x+'</h3></article>').join('');$('menu').onclick=()=>$('links').classList.toggle('open');document.querySelectorAll('[data-info]').forEach(b=>b.onclick=()=>{$('info-text').textContent=b.dataset.info;$('info').showModal()});
-let token='',widget=null,config={},busy=false,current=null,url=null,count=0,cloudBusy=false;const input=$('asset');
+let token='',widget=null,config={},busy=false,current=null,url=null,cloudBusy=false;const input=$('asset');
 function normalizeID(value){const s=value.trim();const m=s.match(/^(?:rbxassetid:\/\/)?(\d{1,20})$/i);if(m)return m[1];try{const u=new URL(s);if(u.protocol==='https:'&&(u.hostname==='roblox.com'||u.hostname.endsWith('.roblox.com'))){const n=u.searchParams.get('id')||u.pathname.match(/\/(?:catalog|library|asset|store\/asset)\/(\d{1,20})(?:\/|$)/)?.[1];if(n&&/^\d{1,20}$/.test(n))return n}}catch{}return ''}
 let verificationTimer=null,verificationGeneration=0,lastAssetID=normalizeID(input.value),verificationState='waiting',configReady=false,configLoading=false;
 function check(){
@@ -44,7 +44,30 @@ $('retry').onclick=()=>{if(configReady&&config.enabled)queueVerification(0);else
 input.addEventListener('input',()=>{const n=normalizeID(input.value);if(n&&input.value!==n)input.value=n;if(n!==lastAssetID){lastAssetID=n;$('asset-inspection').hidden=true;$('emote-info').hidden=true;$('expected-type').value='';queueVerification(450)}else check();});
 function state(s){for(const x of ['loading','error','result'])$(x).hidden=x!==s}
 function error(e){$('error-text').textContent=e.message||String(e);state('error')}
-function save(blob,name){const u=URL.createObjectURL(blob),link=document.createElement('a');link.href=u;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(u),2000);count++;$('big-count').textContent=$('global-count').textContent=count.toLocaleString('en-US')}
+
+const countKey='rbxdl-remote-loads-v1';
+let personalLoads=0,globalLoads=null;
+try{const n=Number(localStorage.getItem(countKey));if(Number.isSafeInteger(n)&&n>=0)personalLoads=n;}catch{}
+function paintCounts(){
+ $('personal-count').textContent=personalLoads.toLocaleString();
+ $('big-count').textContent=globalLoads===null?'—':globalLoads.toLocaleString();
+ $('global-count').textContent=$('big-count').textContent;
+}
+async function refreshGlobalCount(){
+ try{const r=await fetch('/api/resource-count',{cache:'no-store',signal:AbortSignal.timeout(5000)});if(!r.ok)throw Error();const j=await r.json();if(!Number.isSafeInteger(j.total)||j.total<0)throw Error();globalLoads=j.total;$('counter-status').textContent='Updated from all visitors.';}
+ catch{$('counter-status').textContent=globalLoads===null?'Global counter not connected.':'Global total temporarily unavailable.';}
+ paintCounts();
+}
+function registerPersonalLoad(){
+ try{const n=Number(localStorage.getItem(countKey));if(Number.isSafeInteger(n)&&n>=0)personalLoads=Math.max(personalLoads,n);}catch{}
+ personalLoads++;try{localStorage.setItem(countKey,String(personalLoads));}catch{}
+ paintCounts();refreshGlobalCount();
+}
+paintCounts();refreshGlobalCount();
+window.addEventListener('storage',e=>{if(e.key===countKey){const n=Number(e.newValue);if(Number.isSafeInteger(n)&&n>=0){personalLoads=n;paintCounts();}}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshGlobalCount();});
+
+function save(blob,name){const u=URL.createObjectURL(blob),link=document.createElement('a');link.href=u;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(u),2000);}
 async function identify(blob,name){const b=new Uint8Array(await blob.slice(0,64).arrayBuffer()),t=new TextDecoder().decode(b),lower=name.toLowerCase();if(/^version [1-7]\.\d\d/.test(t))return 'mesh';if(t.startsWith('glTF'))return 'glb';if(t.startsWith('Kaydara FBX')||lower.endsWith('.fbx'))return 'fbx';if(t.startsWith('OggS'))return 'ogg';if(t.startsWith('RIFF')&&t.slice(8,12)==='WAVE')return 'wav';if(t.startsWith('ID3')||(b[0]===255&&(b[1]&224)===224))return 'mp3';if(b[0]===137&&t.slice(1,4)==='PNG')return 'png';if(b[0]===255&&b[1]===216)return 'jpg';if(t.startsWith('GIF8'))return 'gif';if(t.startsWith('RIFF')&&t.slice(8,12)==='WEBP')return 'webp';if(t.slice(4,8)==='ftyp')return 'mp4';if(t.startsWith('<roblox!'))return 'rbxm';if(t.trimStart().startsWith('<roblox')||lower.endsWith('.rbxmx'))return 'rbxmx';if(lower.endsWith('.obj'))return 'obj';return 'bin'}
 function safeBase(name,fallback='asset'){const s=String(name||'').normalize('NFC').replace(/[^\S\r\n]+/g,' ').replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g,'_').replace(/^[. ]+|[. ]+$/g,'').slice(0,160).replace(/[. ]+$/g,'');return !s||/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(s)?fallback:s}
 function isImage(ext){return ['png','jpg','gif','webp'].includes(ext)}
@@ -105,7 +128,7 @@ $('download-form').onsubmit=async e=>{
    else if(info&&['Emote','Animation'].includes(info.kind))displayEmote(info.kind+' · '+info.name,'Roblox did not deliver the motion file. Marketplace metadata does not grant download access.',id);
    throw e
   }
-  await show(downloaded,info?.name||await remoteName(id),true);
+  await show(downloaded,info?.name||await remoteName(id),true);registerPersonalLoad();
   if(info&&['Emote','Animation'].includes(info.kind)&&$('emote-info').hidden)displayEmote(info.kind+' · '+info.name,'Asset received. Use the available preview or save the original file.',id)
  }
  catch(e){error(e)}
@@ -128,7 +151,7 @@ $('public-audio-download').onclick=async()=>{
   }
   const blob=await r.blob();
   if(await identify(blob,'audio')!=='ogg')throw Error('The returned file is not OGG audio.');
-  await show(blob,'roblox_audio_'+id,true);
+  await show(blob,'roblox_audio_'+id,true);registerPersonalLoad();
   save(blob,'roblox_audio_'+id+'.ogg');
   $('convert-status').textContent='OGG download started.';
  }catch(e){error(e)}

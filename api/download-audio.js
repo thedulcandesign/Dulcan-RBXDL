@@ -1,3 +1,4 @@
+import {incrementResourceCount} from '../lib/resource-counter.js';
 // Prefer authenticated delivery when ROBLOX_API_KEY is set; otherwise public-only.
 import {gunzipSync} from 'node:zlib';
 
@@ -295,6 +296,7 @@ export default async function (req, res) {
 
     const data = await fetchCdn(location, signal);
     validateOgg(data);
+    await incrementResourceCount();
 
     res.setHeader('Content-Type', 'audio/ogg');
     res.setHeader(

@@ -87,3 +87,10 @@
 .opt-counts span{flex:1;min-width:62px}.opt-counts strong{display:block;color:#e5dbff;font-variant-numeric:tabular-nums;font-size:15px}
 #viewer .opt-buttons button,#viewer #opt-auto{font-size:11px;padding:7px 9px}
 #opt-status{display:block;margin-top:8px}
+
+.products-page .resource-counter{display:flex;align-items:flex-start;justify-content:center;gap:clamp(20px,5vw,65px);flex-wrap:wrap}
+.products-page .resource-counter>div{min-width:170px;text-align:center}
+.products-page .resource-counter small{display:block;margin-top:8px;font:11px var(--sans);color:var(--muted2)}
+.products-page .personal-counter{padding-left:clamp(20px,4vw,45px);border-left:1px solid var(--border2)}
+.products-page .personal-counter strong{font-size:clamp(32px,3.5vw,54px)}
+@media(max-width:640px){.products-page .personal-counter{border-left:0;padding-left:0}}
