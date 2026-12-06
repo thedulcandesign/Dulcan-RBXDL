@@ -36,7 +36,105 @@ function showMeshStats(root,sourcePolygons=null,source='mesh'){
  panel.hidden=false;
 }
 
-function clear(){if(object){scene.remove(object);object.traverse(o=>{if(o.material){for(let m of [].concat(o.material))m.dispose()}})}object=null;parts=[];mixer=null;clips=[];duration=4}function demo(){modelName='mesh';clear();let g=new T.IcosahedronGeometry(1.4,1),p=g.attributes.position,c=[];for(let i=0;i<p.count;i++)c.push(.6+.3*Math.sin(i),.35,.65+.3*Math.cos(i));g.setAttribute('color',new T.Float32BufferAttribute(c,3));setMesh(g)}function setMesh(g){clear();originalGeometry=g;object=new T.Mesh(g,mat());object.name=modelName;scene.add(object);let p=g.attributes.position;g.computeBoundingBox();$('details').textContent=p.count+' vertices · '+Math.floor((g.index?g.index.count:p.count)/3)+' triangles · '+g.boundingBox.getSize(new T.Vector3()).toArray().map(x=>x.toFixed(2)).join(' × ')+' studs';showMeshStats(object);frame()}function rig(){hideMeshStats();modelName='animation';clear();object=new T.Group();const specs=[[0,1.65,0,.7,.85,.38],[0,2.35,0,.45,.45,.45],[-.55,1.55,0,.25,.8,.25],[.55,1.55,0,.25,.8,.25],[-.22,.55,0,.3,1,.3],[.22,.55,0,.3,1,.3]];for(let [x,y,z,w,h,d]of specs){let m=new T.Mesh(new T.BoxGeometry(w,h,d),new T.MeshStandardMaterial({color:0x8299b5}));m.position.set(x,y,z);object.add(m);parts.push(m)}scene.add(object);frame()}function updateClip(){const d=camera.position.distanceTo(controls.target),r=Math.max(modelRadius,1e-6),near=Math.max(r*1e-5,d-r*3,1e-7),far=Math.max(near*100,d+r*6,r*20);if(camera.near!==near||camera.far!==far){camera.near=near;camera.far=far;camera.updateProjectionMatrix()}}
+
+let optimization=null,optimizationGeneration=0,pointView=null;
+const optText=s=>{$('opt-status').textContent=s;};
+function resetOptimization(){
+ ++optimizationGeneration;
+ if(pointView){scene?.remove(pointView);pointView.material.dispose();pointView=null;}
+ if(optimization){for(const entry of optimization.entries){if(entry.optimized)entry.optimized.dispose();if(entry.node.geometry!==entry.original)entry.node.geometry=entry.original;entry.node.visible=entry.visible;}}
+ optimization=null;
+ const panel=$('mesh-optimizer');if(panel)panel.hidden=true;
+}
+function refreshOptimization(){
+ const s=optimization;if(!s)return;
+ const n=meshCounts(object,s.showOriginal?s.sourcePolygons:null);
+ $('opt-before').textContent=s.before.triangles.toLocaleString();
+ $('opt-after').textContent=n.triangles.toLocaleString();
+ $('opt-reduction').textContent=(s.before.triangles?Math.max(0,100*(1-n.triangles/s.before.triangles)):0).toFixed(1)+'%';
+ $('opt-target').textContent=Math.max(1,Math.floor(s.before.triangles*(1-Number($('opt-percent').value)/100))).toLocaleString();
+ $('opt-amount').textContent=$('opt-percent').value+'%';
+ $('opt-apply').disabled=s.busy;$('opt-auto').disabled=s.busy;
+ $('opt-restore').disabled=s.busy||!s.hasResult;
+ $('opt-compare').disabled=s.busy||!s.hasResult;
+ $('opt-compare').textContent=s.showOriginal?'Show optimized':'Show original';
+ $('opt-export-glb').disabled=s.busy||!s.hasResult;
+ $('opt-export-obj').disabled=s.busy||!s.hasResult;
+ showMeshStats(object,s.showOriginal?s.sourcePolygons:null,s.showOriginal?s.ext:'mesh');
+}
+function setupOptimization(ext='mesh',sourcePolygons=null){
+ if(kind!=='mesh'||!object||clips.length)return;
+ const entries=[];let unsupported=false;
+ object.traverse(o=>{if(!o.isMesh)return;const g=o.geometry;if(o.isSkinnedMesh||o.isInstancedMesh||Object.values(g?.morphAttributes||{}).some(a=>a.length)||g?.hasAttribute('skinIndex')||g?.hasAttribute('skinWeight'))unsupported=true;entries.push({node:o,original:g,optimized:null,visible:o.visible});});
+ if(!entries.length||unsupported)return;
+ optimization={entries,ext,sourcePolygons,before:meshCounts(object,sourcePolygons),showOriginal:true,hasResult:false,busy:false};
+ $('mesh-optimizer').hidden=false;optText('Choose a reduction. Original geometry remains untouched.');refreshOptimization();
+}
+function setDisplayMode(){
+ if(kind!=='mesh'||!originalGeometry||!object?.isMesh)return;
+ if(pointView){scene.remove(pointView);pointView.material.dispose();pointView=null;}
+ object.visible=true;
+ for(const m of [].concat(object.material))m.wireframe=$('mode').value==='Wireframe';
+ if($('mode').value==='Points'){
+  pointView=new T.Points(object.geometry,new T.PointsMaterial({size:modelRadius*.004,color:$('color').value,vertexColors:!!object.geometry.getAttribute('color')&&$('original').checked}));
+  pointView.position.copy(object.position);pointView.quaternion.copy(object.quaternion);pointView.scale.copy(object.scale);
+  scene.add(pointView);object.visible=false;
+ }
+}
+function leavePointMode(){if(pointView){$('mode').value='Solid';setDisplayMode();}}
+function showOptimizationVersion(original){
+ const s=optimization;if(!s)return;leavePointMode();
+ for(const e of s.entries)e.node.geometry=original?e.original:(e.optimized||e.original);
+ if(originalGeometry&&object.isMesh)originalGeometry=object.geometry;
+ s.showOriginal=original;refreshOptimization();frame();
+}
+async function applyOptimization(){
+ const s=optimization;if(!s||s.busy)return;leavePointMode();
+ const job=++optimizationGeneration,percent=Number($('opt-percent').value),border=$('opt-borders').checked;
+ const produced=[];s.busy=true;refreshOptimization();optText('Optimizing locally…');
+ try{
+  const lib=await import('./mesh-optimizer.js?v=1');
+  if(job!==optimizationGeneration||!$('viewer').open)return;
+  let skipped=0,maxError=0;
+  for(const e of s.entries){
+   const source=e.node.clone(false);source.geometry=e.original;
+   if(!lib.eligible(source)){produced.push(null);skipped++;continue;}
+   const result=await lib.simplifyGeometry(source,percent,border);
+   produced.push(result.geometry);maxError=Math.max(maxError,result.error);
+   if(job!==optimizationGeneration||!$('viewer').open)return;
+   await new Promise(resolve=>setTimeout(resolve,0));
+  }
+  if(job!==optimizationGeneration||!$('viewer').open)return;
+  if(skipped===s.entries.length)throw Error('No compatible static triangle mesh to optimize.');
+  for(let i=0;i<s.entries.length;i++){const e=s.entries[i];if(e.optimized)e.optimized.dispose();e.optimized=produced[i];}
+  produced.length=0;s.hasResult=true;showOptimizationVersion(false);
+  optText('Completed. Actual reduction shown above.'+(skipped?' '+skipped+' unsupported mesh(es) preserved.':'')+' Shape error estimate: '+(maxError*100).toFixed(2)+'%.');
+ }catch(e){if(job===optimizationGeneration)optText(e.message||String(e));}
+ finally{for(const g of produced)g?.dispose();if(job===optimizationGeneration&&optimization===s){s.busy=false;refreshOptimization();}}
+}
+function restoreOptimization(){
+ const s=optimization;if(!s||s.busy)return;
+ showOptimizationVersion(true);for(const e of s.entries){e.optimized?.dispose();e.optimized=null;}s.hasResult=false;
+ optText('Original restored.');refreshOptimization();
+}
+async function exportOptimized(format){
+ const s=optimization;if(!s?.hasResult||s.busy)return;leavePointMode();
+ const wasOriginal=s.showOriginal;s.busy=true;showOptimizationVersion(false);
+ try{const out=format==='glb'?await glb(object):new Blob([new OBJExporter().parse(object)],{type:'text/plain'});download(out,modelName+'-optimized.'+format);if(optimization===s)optText('Optimized '+format.toUpperCase()+' saved.');}
+ catch(e){if(optimization===s)optText(e.message||String(e));}
+ finally{if(optimization===s){s.busy=false;showOptimizationVersion(wasOriginal);}}
+}
+function bindOptimizer(){
+ $('opt-percent').oninput=refreshOptimization;
+ $('opt-apply').onclick=applyOptimization;
+ $('opt-auto').onclick=()=>{if(!optimization||optimization.busy)return;$('opt-percent').value=50;$('opt-borders').checked=true;applyOptimization();};
+ $('opt-restore').onclick=restoreOptimization;
+ $('opt-compare').onclick=()=>{if(optimization?.hasResult&&!optimization.busy)showOptimizationVersion(!optimization.showOriginal);};
+ $('opt-export-obj').onclick=()=>exportOptimized('obj');
+ $('opt-export-glb').onclick=()=>exportOptimized('glb');
+}
+
+function clear(){resetOptimization();if(object){scene.remove(object);object.traverse(o=>{if(o.material){for(let m of [].concat(o.material))m.dispose()}})}object=null;parts=[];mixer=null;clips=[];duration=4}function demo(){modelName='mesh';clear();let g=new T.IcosahedronGeometry(1.4,1),p=g.attributes.position,c=[];for(let i=0;i<p.count;i++)c.push(.6+.3*Math.sin(i),.35,.65+.3*Math.cos(i));g.setAttribute('color',new T.Float32BufferAttribute(c,3));setMesh(g)}function setMesh(g){clear();originalGeometry=g;object=new T.Mesh(g,mat());object.name=modelName;scene.add(object);let p=g.attributes.position;g.computeBoundingBox();$('details').textContent=p.count+' vertices · '+Math.floor((g.index?g.index.count:p.count)/3)+' triangles · '+g.boundingBox.getSize(new T.Vector3()).toArray().map(x=>x.toFixed(2)).join(' × ')+' studs';showMeshStats(object);setupOptimization();frame()}function rig(){hideMeshStats();modelName='animation';clear();object=new T.Group();const specs=[[0,1.65,0,.7,.85,.38],[0,2.35,0,.45,.45,.45],[-.55,1.55,0,.25,.8,.25],[.55,1.55,0,.25,.8,.25],[-.22,.55,0,.3,1,.3],[.22,.55,0,.3,1,.3]];for(let [x,y,z,w,h,d]of specs){let m=new T.Mesh(new T.BoxGeometry(w,h,d),new T.MeshStandardMaterial({color:0x8299b5}));m.position.set(x,y,z);object.add(m);parts.push(m)}scene.add(object);frame()}function updateClip(){const d=camera.position.distanceTo(controls.target),r=Math.max(modelRadius,1e-6),near=Math.max(r*1e-5,d-r*3,1e-7),far=Math.max(near*100,d+r*6,r*20);if(camera.near!==near||camera.far!==far){camera.near=near;camera.far=far;camera.updateProjectionMatrix()}}
 function frame(direction=activeView){
  if(!object)return;
  object.updateMatrixWorld(true);
@@ -56,7 +154,7 @@ function frame(direction=activeView){
  camera.lookAt(center);updateClip();controls.update();renderer.render(scene,camera);
 }
 function view(v){frame(v)}
-function resize(){let w=$('viewport').clientWidth,h=$('viewport').clientHeight;if(w&&h){renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}}function init(){scene=new T.Scene();scene.background=new T.Color(0x09090d);camera=new T.PerspectiveCamera(45,1,.01,1000);renderer=new T.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.domElement.addEventListener('webglcontextlost',e=>{e.preventDefault();$('preview-status').textContent='WebGL context lost. Close and reopen the preview.'});$('viewport').append(renderer.domElement);controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;scene.add(new T.HemisphereLight(0xffffff,0x444455,2));let light=new T.DirectionalLight(0xffffff,3);light.position.set(4,6,3);scene.add(light);grid=new T.GridHelper(12,24,0x555566,0x282833);scene.add(grid);new ResizeObserver(resize).observe($('viewport'));renderer.setAnimationLoop(t=>{let dt=Math.min((t-last)/1000,.05);last=t;if(!$('viewer').open)return;if(kind==='animation'){if(playing){time+=dt*Number($('speed').value);if(time>=duration){time=$('loop').checked?time%duration:duration;if(!$('loop').checked){playing=false;$('play').textContent='Play'}}}if(mixer){let act=mixer.clipAction(clips[0]);act.reset().play();mixer.setTime(time)}else if(parts.length){let a=Math.sin(time*Math.PI*2);parts[2].rotation.x=a*.5;parts[3].rotation.x=-a*.5;parts[4].rotation.x=-a*.6;parts[5].rotation.x=a*.6}$('scrub').value=time;$('time').textContent=time.toFixed(2)+' / '+duration.toFixed(2)}controls.autoRotate=$('rotate').checked;grid.visible=$('grid').checked;controls.update();updateClip();renderer.render(scene,camera)});$('frame').onclick=()=>frame();$('capture').onclick=()=>{let a=document.createElement('a');a.href=renderer.domElement.toDataURL();a.download='preview.png';a.click()};document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>view(b.dataset.view));$('viewer').addEventListener('keydown',e=>{if(e.key.toLowerCase()==='f'&&!['INPUT','SELECT'].includes(e.target.tagName)){e.preventDefault();frame()}});$('demo').onclick=demo;$('mode').onchange=()=>{if(kind!=='mesh'||!originalGeometry)return;clear();object=$('mode').value==='Points'?new T.Points(originalGeometry,new T.PointsMaterial({size:modelRadius*.004,color:$('color').value,vertexColors:!!originalGeometry.getAttribute('color')&&$('original').checked})):new T.Mesh(originalGeometry,mat());object.name=modelName;if(object.isMesh)object.material.wireframe=$('mode').value==='Wireframe';scene.add(object)};$('color').oninput=()=>object?.traverse(o=>{if(o.material?.color)o.material.color.set($('color').value)});$('original').onchange=()=>{if(object?.material){object.material.vertexColors=!!object.geometry?.getAttribute('color')&&$('original').checked;object.material.needsUpdate=true}};$('texture').onchange=()=>{let f=$('texture').files[0];if(f&&object?.isMesh){let u=URL.createObjectURL(f);new T.TextureLoader().load(u,t=>{t.colorSpace=T.SRGBColorSpace;object.material.map=t;object.material.needsUpdate=true;URL.revokeObjectURL(u)})}};$('export').onclick=()=>{if(!object)return;let a=document.createElement('a'),u=URL.createObjectURL(new Blob([new OBJExporter().parse(object)]));a.href=u;a.download=modelName+'.obj';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};$('play').onclick=()=>{if(time>=duration)time=0;playing=!playing;$('play').textContent=playing?'Pause':'Play'};$('reset').onclick=()=>{time=0;playing=false;$('play').textContent='Play'};$('scrub').oninput=()=>{time=Number($('scrub').value);playing=false;$('play').textContent='Play'};$('stage').onchange=()=>scene.background.set($('stage').value==='Classic'?0x606875:0x09090d);$('rig').onchange=()=>{if(mixer)return;rig()};$('mesh-file').onchange=()=>{let f=$('mesh-file').files[0];if(f)loadAsset(f,f.name.split('.').pop().toLowerCase()).catch(e=>$('view-error').textContent=e.message)};$('anim-file').onchange=()=>{let f=$('anim-file').files[0];if(f)loadAsset(f,f.name.split('.').pop().toLowerCase()).catch(e=>$('view-error').textContent=e.message)};$('export-glb').onclick=async()=>{if(object)download(await glb(object,clips),modelName+'.glb')};$('export-anim').onclick=async()=>{if(object)download(await glb(object,clips),modelName+'.glb')};$('viewport').ondragover=e=>e.preventDefault();$('viewport').ondrop=e=>{e.preventDefault();if(e.dataTransfer.files[0])loadAsset(e.dataTransfer.files[0],e.dataTransfer.files[0]?.name.split('.').pop().toLowerCase()).catch(e=>$('view-error').textContent=e.message)}}
+function resize(){let w=$('viewport').clientWidth,h=$('viewport').clientHeight;if(w&&h){renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}}function init(){scene=new T.Scene();scene.background=new T.Color(0x09090d);camera=new T.PerspectiveCamera(45,1,.01,1000);renderer=new T.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.domElement.addEventListener('webglcontextlost',e=>{e.preventDefault();$('preview-status').textContent='WebGL context lost. Close and reopen the preview.'});$('viewport').append(renderer.domElement);controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;scene.add(new T.HemisphereLight(0xffffff,0x444455,2));let light=new T.DirectionalLight(0xffffff,3);light.position.set(4,6,3);scene.add(light);grid=new T.GridHelper(12,24,0x555566,0x282833);scene.add(grid);new ResizeObserver(resize).observe($('viewport'));renderer.setAnimationLoop(t=>{let dt=Math.min((t-last)/1000,.05);last=t;if(!$('viewer').open)return;if(kind==='animation'){if(playing){time+=dt*Number($('speed').value);if(time>=duration){time=$('loop').checked?time%duration:duration;if(!$('loop').checked){playing=false;$('play').textContent='Play'}}}if(mixer){let act=mixer.clipAction(clips[0]);act.reset().play();mixer.setTime(time)}else if(parts.length){let a=Math.sin(time*Math.PI*2);parts[2].rotation.x=a*.5;parts[3].rotation.x=-a*.5;parts[4].rotation.x=-a*.6;parts[5].rotation.x=a*.6}$('scrub').value=time;$('time').textContent=time.toFixed(2)+' / '+duration.toFixed(2)}controls.autoRotate=$('rotate').checked;grid.visible=$('grid').checked;controls.update();updateClip();renderer.render(scene,camera)});$('frame').onclick=()=>frame();$('capture').onclick=()=>{let a=document.createElement('a');a.href=renderer.domElement.toDataURL();a.download='preview.png';a.click()};document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>view(b.dataset.view));$('viewer').addEventListener('keydown',e=>{if(e.key.toLowerCase()==='f'&&!['INPUT','SELECT'].includes(e.target.tagName)){e.preventDefault();frame()}});$('demo').onclick=demo;$('mode').onchange=setDisplayMode;bindOptimizer();$('color').oninput=()=>object?.traverse(o=>{if(o.material?.color)o.material.color.set($('color').value)});$('original').onchange=()=>{if(object?.material){object.material.vertexColors=!!object.geometry?.getAttribute('color')&&$('original').checked;object.material.needsUpdate=true}};$('texture').onchange=()=>{let f=$('texture').files[0];if(f&&object?.isMesh){let u=URL.createObjectURL(f);new T.TextureLoader().load(u,t=>{t.colorSpace=T.SRGBColorSpace;object.material.map=t;object.material.needsUpdate=true;URL.revokeObjectURL(u)})}};$('export').onclick=()=>{if(!object)return;leavePointMode();let a=document.createElement('a'),u=URL.createObjectURL(new Blob([new OBJExporter().parse(object)]));a.href=u;a.download=modelName+'.obj';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};$('play').onclick=()=>{if(time>=duration)time=0;playing=!playing;$('play').textContent=playing?'Pause':'Play'};$('reset').onclick=()=>{time=0;playing=false;$('play').textContent='Play'};$('scrub').oninput=()=>{time=Number($('scrub').value);playing=false;$('play').textContent='Play'};$('stage').onchange=()=>scene.background.set($('stage').value==='Classic'?0x606875:0x09090d);$('rig').onchange=()=>{if(mixer)return;rig()};$('mesh-file').onchange=()=>{let f=$('mesh-file').files[0];if(f)loadAsset(f,f.name.split('.').pop().toLowerCase()).catch(e=>$('view-error').textContent=e.message)};$('anim-file').onchange=()=>{let f=$('anim-file').files[0];if(f)loadAsset(f,f.name.split('.').pop().toLowerCase()).catch(e=>$('view-error').textContent=e.message)};$('export-glb').onclick=async()=>{leavePointMode();if(object)download(await glb(object,clips),modelName+'.glb')};$('export-anim').onclick=async()=>{if(object)download(await glb(object,clips),modelName+'.glb')};$('viewport').ondragover=e=>e.preventDefault();$('viewport').ondrop=e=>{e.preventDefault();if(e.dataTransfer.files[0])loadAsset(e.dataTransfer.files[0],e.dataTransfer.files[0]?.name.split('.').pop().toLowerCase()).catch(e=>$('view-error').textContent=e.message)}}
 function meshGeometry(a){let u=new Uint8Array(a),nl=u.indexOf(10),version=new TextDecoder().decode(u.slice(0,nl)).trim();let d=new DataView(a),o=nl+1,hs=d.getUint16(o,true),vs=d.getUint8(o+2),fs=d.getUint8(o+3),nv,nf,lods=0,bones=0;if(version==='version 2.00'){nv=d.getUint32(o+4,true);nf=d.getUint32(o+8,true)}else if(/^version 3\.0[01]$/.test(version)){lods=d.getUint16(o+6,true);nv=d.getUint32(o+8,true);nf=d.getUint32(o+12,true)}else if(/^version (4\.0[01]|5\.00)$/.test(version)){vs=40;fs=12;nv=d.getUint32(o+4,true);nf=d.getUint32(o+8,true);lods=d.getUint16(o+12,true);bones=d.getUint16(o+14,true)}else throw Error('Supported mesh versions: 2.00–7.00 (static geometry for v4–v7)');if(hs<12||![36,40].includes(vs)||fs!==12||o+hs+nv*vs+(bones?nv*8:0)+nf*fs+lods*4>a.byteLength||!nv||!nf)throw Error('Invalid mesh header');o+=hs;let p=[],n=[],uv=[],c=[],idx=[];for(let i=0;i<nv;i++){let b=o+i*vs;for(let k=0;k<3;k++)p.push(d.getFloat32(b+k*4,true));for(let k=0;k<3;k++)n.push(d.getFloat32(b+12+k*4,true));uv.push(d.getFloat32(b+24,true),d.getFloat32(b+28,true));for(let k=0;k<3;k++)c.push(vs>=40?d.getUint8(b+36+k)/255:1)}o+=nv*vs+(bones?nv*8:0);let mainFaces=lods>=2?d.getUint32(o+nf*fs+4,true):nf;if(mainFaces===0||mainFaces>nf)throw Error('Invalid LOD range');for(let i=0;i<mainFaces;i++)for(let k=0;k<3;k++){let x=d.getUint32(o+i*fs+k*4,true);if(x>=nv)throw Error('Invalid index');idx.push(x)}if(!p.every(Number.isFinite)||!n.every(Number.isFinite)||!uv.every(Number.isFinite))throw Error('Invalid geometry');let g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('normal',new T.Float32BufferAttribute(n,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setAttribute('color',new T.Float32BufferAttribute(c,3));g.setIndex(idx);return g}
 
 const rigSpec={
@@ -72,7 +170,7 @@ export async function convert(blob,ext,format,name){let {obj,animations}=await p
 function setKind(type){kind=type;$('viewer-title').textContent=type==='mesh'?'Mesh Preview':'Animation Preview';$('mesh-controls').hidden=type!=='mesh';$('anim-controls').hidden=$('playback').hidden=type!=='animation'}
 export async function loadAsset(blob,ext,name,auto=true){
  const generation=++loadGeneration;
- hideMeshStats();$('view-error').textContent='';$('preview-status').textContent='Loading '+String(ext).toUpperCase()+'…';
+ resetOptimization();hideMeshStats();$('view-error').textContent='';$('preview-status').textContent='Loading '+String(ext).toUpperCase()+'…';
  try{
   const {obj,animations,sourcePolygons}=await parse(blob,ext);
   if(generation!==loadGeneration||!$('viewer').open)return;
@@ -91,7 +189,7 @@ export async function loadAsset(blob,ext,name,auto=true){
    }else if(kind==='animation')$('anim-details').textContent='No animation tracks in this file';
    else $('details').textContent=vertices.toLocaleString()+' vertices · '+triangles.toLocaleString()+' triangles';
    time=0;frame();
-   if(!['rbxm','rbxmx'].includes(ext))showMeshStats(object,sourcePolygons??null,ext);
+   if(!['rbxm','rbxmx'].includes(ext)){showMeshStats(object,sourcePolygons??null,ext);setupOptimization(ext,sourcePolygons??null);}
   }
   $('preview-status').textContent='';$('view-error').textContent='';
  }catch(e){if(generation===loadGeneration){$('preview-status').textContent='';$('view-error').textContent=e.message||String(e)}throw e}

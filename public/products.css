@@ -76,3 +76,14 @@
 .mesh-stat-grid strong{display:block;margin-top:4px;color:#e5dbff;font-size:clamp(14px,2vw,22px);font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #mesh-stats-note{display:block;margin-top:8px}
 @media(max-width:640px){.mesh-stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+#mesh-optimizer{padding:12px;margin:10px 0;border:1px solid #b59bff35;background:var(--surface2,#15101d);border-radius:10px}
+#mesh-optimizer[hidden]{display:none}
+.opt-title,.opt-counts,.opt-buttons{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.opt-title{justify-content:space-between;color:#d8caff;font-size:12px;letter-spacing:.05em}
+#mesh-optimizer label{display:block;margin-top:7px}#opt-amount{float:right;color:#d8caff}
+#opt-percent{width:100%;accent-color:#a78bfa}
+.opt-counts{margin:8px 0;font-size:11px;color:var(--muted2);justify-content:space-between}
+.opt-counts span{flex:1;min-width:62px}.opt-counts strong{display:block;color:#e5dbff;font-variant-numeric:tabular-nums;font-size:15px}
+#viewer .opt-buttons button,#viewer #opt-auto{font-size:11px;padding:7px 9px}
+#opt-status{display:block;margin-top:8px}
