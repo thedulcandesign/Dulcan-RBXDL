@@ -2,11 +2,11 @@ import {incrementResourceCount} from '../lib/resource-counter.js';
 // Public delivery first; server credentials are used only for explicitly approved audio.
 import {detectAudio,isApprovedAudioId} from '../lib/audio-core.js';
 import {decodeAudioPayload} from '../lib/audio-compression.js';
+import {resolve, expandContext, contextTokens} from '../lib/access-context.js';
 
 const LIMIT = 4 * 1024 * 1024;
 const REDIRECT = new Set([301, 302, 303, 307, 308]);
 const CLIENT_UA = 'Roblox/WinInet';
-const MAX_PLACES = 4;
 
 class DownloadError extends Error {
   constructor(status, message) {
@@ -94,132 +94,7 @@ function allowedHostname(h) {
   );
 }
 
-/* --- contexto de place --- */
-
-async function groupPlaces(audioId, signal) {
-  const out = [];
-  try {
-    const r = await fetch('https://economy.roblox.com/v2/assets/' + audioId + '/details', {
-      headers: {Accept: 'application/json', 'User-Agent': CLIENT_UA},
-      cache: 'no-store',
-      signal
-    });
-    if (!r.ok) { await discard(r); return out; }
-    const d = await r.json();
-    if (d?.Creator?.CreatorType !== 'Group') return out;
-    const gid = d.Creator.CreatorTargetId;
-    const g = await fetch(
-      'https://games.roblox.com/v2/groups/' + gid + '/games?accessFilter=All&limit=20&sortOrder=Desc',
-      {headers: {Accept: 'application/json', 'User-Agent': CLIENT_UA}, cache: 'no-store', signal}
-    );
-    if (!g.ok) { await discard(g); return out; }
-    const j = await g.json();
-    for (const item of j?.data || []) {
-      const p = item?.rootPlace?.id;
-      if (p) out.push(String(p));
-    }
-  } catch {}
-  return out;
-}
-
-async function resolvePlaces(audioId, provided, signal) {
-  const out = [];
-  const seen = new Set();
-  const add = (p) => {
-    const v = String(p || '').replace(/\D/g, '');
-    if (v && !seen.has(v) && out.length < MAX_PLACES) { seen.add(v); out.push(v); }
-  };
-  provided.forEach(add);
-  if (out.length < MAX_PLACES) (await groupPlaces(audioId, signal)).forEach(add);
-  return out;
-}
-
-/* --- entrega --- */
-
-async function batch(audioId, place, signal) {
-  const body = JSON.stringify({
-    assets: [
-      {
-        requestId: 'r1',
-        asset: {assetId: Number(audioId)},
-        version: {stable: {}},
-        assetType: 'Audio',
-        accept: '*/*',
-        encoding: 'identity',
-        placeId: Number(place) || 0
-      }
-    ],
-    placeId: Number(place) || 0,
-    encoding: 'identity',
-    accept: '*/*'
-  });
-  const r = await fetch('https://assetdelivery.roblox.com/v3/assets/batch', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: '*/*',
-      'Roblox-Place-Id': String(place || 0),
-      'User-Agent': CLIENT_UA
-    },
-    body,
-    redirect: 'manual',
-    cache: 'no-store',
-    signal
-  });
-  if (!r.ok) { await discard(r); return {status: r.status}; }
-  let j;
-  try {
-    j = JSON.parse((await bytes(r, 256 * 1024)).toString('utf8'));
-  } catch (e) {
-    if (e instanceof DownloadError) throw e;
-    return {status: 502};
-  }
-  const item = (Array.isArray(j) ? j[0] : j?.assets?.[0]) || {};
-  const loc =
-    item.location || item.locations?.[0]?.location || j?.location || null;
-  if (loc) return {location: loc};
-  const err = item.errors?.[0];
-  return {status: Number(err?.code) || 403, message: err?.message};
-}
-
-async function tryWithPlaces(audioId, places, signal) {
-  if (!places.length) return null;
-  let last = {status: 403};
-  for (const place of places) {
-    const r = await batch(audioId, place, signal);
-    if (r.location) return {location: r.location, place};
-    if (r.status === 429) upstreamError(429, 'Delivery');
-    last = r;
-  }
-  if (last.status === 403) return {denied: true, place: places[0]};
-  return null;
-}
-
-async function tryPublic(audioId, signal) {
-  const r = await fetch('https://assetdelivery.roblox.com/v2/assetId/' + audioId, {
-    headers: {Accept: 'application/json', 'User-Agent': CLIENT_UA},
-    redirect: 'manual',
-    cache: 'no-store',
-    signal
-  });
-  if (!r.ok) { await discard(r); return null; }
-  let j;
-  try {
-    j = JSON.parse((await bytes(r, 256 * 1024)).toString('utf8'));
-  } catch (e) {
-    if (e instanceof DownloadError) throw e;
-    return null;
-  }
-  if (j?.errors?.length) return null;
-  // A zero/missing/unrecognized type means unknown, not a confirmed non-audio asset.
-  // The existing CDN validation and audio signature check still validate the actual file.
-  const rawType = j?.assetTypeId;
-  const typeId = typeof rawType === 'number' || (typeof rawType === 'string' && /^\d+$/.test(rawType.trim())) ? Number(rawType) : 0;
-  const location = j?.locations?.[0]?.location || j?.location;
-  if (typeof location === 'string' && location && Number.isSafeInteger(typeId) && typeId > 0 && typeId !== 3)
-    reject(415, 'The requested asset is not audio.');
-  return typeof location === 'string' && location ? {location} : null;
-}
+/* --- authenticated delivery --- */
 
 async function tryAuthenticated(audioId, apiKey, place, signal) {
   const endpoint = new URL('https://apis.roblox.com/asset-delivery-api/v1/assetId/' + audioId);
@@ -316,10 +191,8 @@ export default async function (req, res) {
   if (typeof audioId !== 'string' || !/^[1-9]\d{0,19}$/.test(audioId)) return fail(400, 'Invalid audio ID.');
   if (typeof token !== 'string' || !token || token.length > 2048) return fail(400, 'Verification required.');
 
-  const provided = (Array.isArray(places) ? places : [])
-    .map((p) => String(p).replace(/\D/g, ''))
-    .filter((p) => /^\d{6,20}$/.test(p))
-    .slice(0, MAX_PLACES);
+  const ctxRaw = Array.isArray(body?.ctx) ? body.ctx : [body?.ctx];
+  const contexts = [...(Array.isArray(places) ? places.slice(0, 6) : []), ...ctxRaw.slice(0, 6)];
 
   const secret = process.env.TURNSTILE_SECRET_KEY;
   if (!secret) return fail(503, 'Verification is not configured.');
@@ -340,37 +213,48 @@ export default async function (req, res) {
     const approved = isApprovedAudioId(audioId, process.env.RBXDL_APPROVED_AUDIO_IDS);
     const apiKey = approved ? process.env.ROBLOX_API_KEY?.trim() : undefined;
 
-    const candidates = await resolvePlaces(audioId, provided, signal);
-
-    let location = null;
+    const publicResult = await resolve(audioId, signal, 7000);
+    if (publicResult.status === 429) upstreamError(429, 'Delivery');
+    if (publicResult.status === 415) reject(415, 'The requested asset is not audio.');
+    let location = publicResult.location || null;
     let usedPlace = null;
+    let usedOrigin = publicResult.label || null;
     let usedAuth = false;
 
-    const conPlace = await tryWithPlaces(audioId, candidates, signal);
-    if (conPlace?.location) {
-      location = conPlace.location;
-      usedPlace = conPlace.place;
-    }
-
-    if (!location) {
-      const pub = await tryPublic(audioId, signal);
-      if (pub?.location) location = pub.location;
-    }
-
     if (!location && apiKey) {
-      const auth = await tryAuthenticated(audioId, apiKey, candidates[0], signal);
-      location = auth.location;
-      usedAuth = true;
-      if (location && candidates[0]) usedPlace = candidates[0];
+      const supplied = contextTokens(contexts);
+      const provided = expandContext(supplied, signal);
+      if (supplied.length && !provided.length)
+        reject(403, 'No configured authorized experience matches this context.');
+      // Only approved audio IDs and configured experiences may use this credential.
+      const budget = AbortSignal.timeout(7000);
+      const authSignal = AbortSignal.any([signal, budget]);
+      try {
+        for (const p of (provided.length ? provided : [null])) {
+          try {
+            const auth = await tryAuthenticated(audioId, apiKey, p, authSignal);
+            if (auth?.location) {
+              location = auth.location;
+              usedAuth = true;
+              usedOrigin = 'api key';
+              if (p) usedPlace = p;
+              break;
+            }
+          } catch (e) {
+            if (!(e instanceof DownloadError) || e.status !== 404) throw e;
+          }
+        }
+      } catch (e) {
+        if (budget.aborted && !signal.aborted) reject(504, 'Authorized delivery timed out.');
+        throw e;
+      }
     }
 
     if (!location) {
-      reject(
-        403,
-        candidates.length
-          ? 'Roblox denied delivery for every place tried. Send the placeId of the experience where this audio is used.'
-          : 'This audio is restricted. Send the placeId of the experience where it is used in "places".'
-      );
+      if (publicResult.status === 404) upstreamError(404, 'Delivery');
+      if (publicResult.status === 408) reject(504, 'Roblox delivery timed out.');
+      if (publicResult.status >= 500) upstreamError(publicResult.status, 'Delivery');
+      reject(403, 'Roblox denied public delivery. Check the audio permissions in Creator Dashboard.');
     }
 
     const {data, contentType} = await fetchCdn(location, signal);
@@ -385,6 +269,7 @@ export default async function (req, res) {
     res.setHeader('Content-Length', String(data.length));
     if (usedAuth) res.setHeader('X-RBXDL-Auth', '1');
     if (usedPlace) res.setHeader('X-RBXDL-Place', usedPlace);
+    if (usedOrigin) res.setHeader('X-RBXDL-Origin', encodeURIComponent(usedOrigin));
     return res.status(200).send(data);
   } catch (e) {
     const status =
