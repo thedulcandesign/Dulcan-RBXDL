@@ -211,8 +211,13 @@ async function tryPublic(audioId, signal) {
     return null;
   }
   if (j?.errors?.length) return null;
-  if (j?.assetTypeId != null && Number(j.assetTypeId) !== 3) reject(415, 'The requested asset is not audio.');
+  // A zero/missing/unrecognized type means unknown, not a confirmed non-audio asset.
+  // The existing CDN validation and audio signature check still validate the actual file.
+  const rawType = j?.assetTypeId;
+  const typeId = typeof rawType === 'number' || (typeof rawType === 'string' && /^\d+$/.test(rawType.trim())) ? Number(rawType) : 0;
   const location = j?.locations?.[0]?.location || j?.location;
+  if (typeof location === 'string' && location && Number.isSafeInteger(typeId) && typeId > 0 && typeId !== 3)
+    reject(415, 'The requested asset is not audio.');
   return typeof location === 'string' && location ? {location} : null;
 }
 
