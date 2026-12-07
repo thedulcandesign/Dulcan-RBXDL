@@ -29,6 +29,13 @@ function recordarPlace(r){
 
 let verificationTimer=null,verificationGeneration=0,lastAssetID=normalizeID(input.value),verificationState='waiting',configReady=false,configLoading=false;
 let autoTimer=null,autoGeneration=0,autoAttempted='',detectedAudio=null;
+async function detectAudioMetadata(id){
+ const isAudio=info=>info&&(/^(audio|sound|3)$/i.test(String(info.type||''))||Number(info.assetTypeId)===3||/^(audio|sound)$/i.test(String(info.kind||'')));
+ const meta=fetch('/api/metadata?id='+encodeURIComponent(id),{cache:'no-store',signal:AbortSignal.timeout(10000)}).then(r=>r.ok?r.json():null).catch(()=>null);
+ const alternate=lookupEmote(id).catch(()=>null);
+ const results=await Promise.all([meta,alternate]);
+ return results.find(isAudio)||null;
+}
 function scheduleAudioDetection(){
  clearTimeout(autoTimer);
  const generation=++autoGeneration,id=normalizeID(input.value);
@@ -36,24 +43,22 @@ function scheduleAudioDetection(){
  if(!/^[1-9]\d{0,19}$/.test(id))return;
  autoTimer=setTimeout(async()=>{
   try{
-   const r=await fetch('/api/metadata?id='+encodeURIComponent(id),{cache:'no-store',signal:AbortSignal.timeout(10000)});
-   if(!r.ok)return;
-   const info=await r.json();
-   if(generation!==autoGeneration||normalizeID(input.value)!==id||!(/^(audio|sound|3)$/i.test(String(info.type||''))))return;
+   const info=await detectAudioMetadata(id);
+   if(generation!==autoGeneration||normalizeID(input.value)!==id||!info)return;
    detectedAudio={id,kind:'Audio',assetTypeId:3,name:info.name||'Audio '+id};
    if(!busy&&!cloudBusy)$('expected-type').value='Audio';
-   maybeAutoAudio();
+   check();maybeAutoAudio();
   }catch{}
  },700);
 }
 function maybeAutoAudio(){
  const id=normalizeID(input.value);
- if(!detectedAudio||detectedAudio.id!==id||autoAttempted===id||busy||cloudBusy||!config.enabled||!config.robloxConfigured||!token)return;
+ if(!detectedAudio||detectedAudio.id!==id||autoAttempted===id||busy||cloudBusy||!config.enabled||!token)return;
  autoAttempted=id;
  $('download-form').requestSubmit();
 }
 function check(){
- const idOk=!!normalizeID(input.value),keyOk=!!config.robloxConfigured,locked=busy||cloudBusy;
+ const idOk=!!normalizeID(input.value),keyOk=!!config.robloxConfigured||detectedAudio?.id===normalizeID(input.value)||$('expected-type').value==='Audio',locked=busy||cloudBusy;
  if($('cloud-convert'))$('cloud-convert').disabled=locked||!token||!config.cloudConvertConfigured||!current||current.blob.size>2*1024*1024;
  input.disabled=locked;
  const download=$('download');download.disabled=locked||!config.enabled||!idOk||!keyOk||!token;
@@ -159,7 +164,7 @@ async function requestAssetWithRetry(id,expectedType){
 }
 $('download-form').onsubmit=async e=>{
  e.preventDefault();if(busy||cloudBusy||!config.enabled||!token)return;
- const id=normalizeID(input.value);if(!id||!config.robloxConfigured)return;
+ const id=normalizeID(input.value);if(!id)return;
  autoAttempted=id;clearAudioListen();$('error-text').textContent='';
   let expectedType=$('expected-type').value;
  $('emote-info').hidden=true;input.value=id;busy=true;check();state('loading');
@@ -172,6 +177,7 @@ $('download-form').onsubmit=async e=>{
    try{const r=await fetch('/api/metadata?id='+encodeURIComponent(id),{signal:AbortSignal.timeout(4500),cache:'no-store'});if(r.ok){const j=await r.json();if(/^(audio|sound|3)$/i.test(String(j.type||'')))info={kind:'Audio',assetTypeId:3,name:j.name||'Audio '+id};if(info?.assetTypeId===3)expectedType='Audio'}}catch{}
   }
   if(normalizeID(input.value)!==id)throw Error('Asset ID changed. Please try again.');
+  if(expectedType!=='Audio'&&!config.robloxConfigured)throw Error('Roblox server authorization is not configured.');
   $('loading').querySelector('p').textContent=expectedType==='Audio'?'Audio detected · requesting original sound…':'Requesting original asset…';
   let downloaded;
   try{downloaded=await requestAssetWithRetry(id,expectedType)}catch(e){
