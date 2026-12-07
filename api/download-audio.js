@@ -1,7 +1,7 @@
 import {incrementResourceCount} from '../lib/resource-counter.js';
 // Public delivery first; server credentials are used only for explicitly approved audio.
 import {detectAudio,isApprovedAudioId} from '../lib/audio-core.js';
-import {gunzipSync} from 'node:zlib';
+import {decodeAudioPayload} from '../lib/audio-compression.js';
 
 const LIMIT = 4 * 1024 * 1024;
 const REDIRECT = new Set([301, 302, 303, 307, 308]);
@@ -196,12 +196,10 @@ async function fetchCdn(location, signal) {
     break;
   }
   if (!data) reject(502, 'No audio received.');
-  if (data[0] === 31 && data[1] === 139) {
-    try {
-      data = gunzipSync(data, {maxOutputLength: LIMIT});
-    } catch {
-      reject(415, 'Invalid or oversized compressed audio.');
-    }
+  try {
+    data = decodeAudioPayload(data, LIMIT);
+  } catch (e) {
+    reject(e?.code === 'ERR_BUFFER_TOO_LARGE' ? 413 : 415, 'Invalid or oversized compressed audio.');
   }
   return {data,contentType};
 }
