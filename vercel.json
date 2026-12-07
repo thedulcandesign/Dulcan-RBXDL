@@ -1,6 +1,6 @@
 {
   "framework": null,
-  "buildCommand": "node --check api/download-audio.js && node --check api/audio.js && node --check lib/access-context.js && node --check public/app.js",
+  "buildCommand": "node --check api/download-audio.js && node --check api/audio.js && node --check api/audio-detect.js && node --check lib/access-context.js && node --check public/app.js",
   "installCommand": "",
   "outputDirectory": "public",
   "cleanUrls": true,
@@ -29,6 +29,9 @@
     },
     "api/download-audio.js": {
       "maxDuration": 40
+    },
+    "api/audio-detect.js": {
+      "maxDuration": 20
     }
   }
 }
