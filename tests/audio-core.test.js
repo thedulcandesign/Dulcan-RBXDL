@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {detectAudio,audioFilename,isApprovedAudioId} from '../lib/audio-core.js';
+const bytes=(s,o=0)=>{const b=Buffer.alloc(64);b.write(s,o);return b};
+test('WAV',()=>{const b=bytes('RIFF');b.write('WAVE',8);assert.equal(detectAudio(b).extension,'wav')});
+test('FLAC',()=>assert.equal(detectAudio(bytes('fLaC')).extension,'flac'));
+test('MP3 ID3',()=>assert.equal(detectAudio(bytes('ID3')).extension,'mp3'));
+test('Ogg Opus',()=>{const b=bytes('OggS');b[26]=1;b[27]=19;b.write('OpusHead',28);assert.equal(detectAudio(b).extension,'ogg')});
+test('M4A requires audio MIME',()=>{const b=bytes('ftyp',4);assert.equal(detectAudio(b,'audio/mp4').extension,'m4a');assert.equal(detectAudio(b,'video/mp4'),null);assert.equal(detectAudio(b),null)});
+test('WebM requires audio MIME',()=>{const b=Buffer.alloc(32);b.set([0x1a,0x45,0xdf,0xa3]);assert.equal(detectAudio(b,'audio/webm').extension,'webm');assert.equal(detectAudio(b,'video/webm'),null)});
+test('reject nonaudio MIME and short bytes',()=>{assert.equal(detectAudio(bytes('ID3'),'text/html'),null);assert.equal(detectAudio(Buffer.from('ID3')),null);assert.equal(detectAudio(bytes('OggS')),null)});
+test('approved IDs are explicit',()=>{assert.equal(isApprovedAudioId('123','123,456'),true);assert.equal(isApprovedAudioId('12','123,456'),false);assert.equal(isApprovedAudioId('123'),false);assert.equal(isApprovedAudioId('0','0'),false)});
+test('safe filename',()=>assert.equal(audioFilename('', '123','ogg'),'audio_123.ogg'));
