@@ -356,6 +356,7 @@ export default async function (req, res) {
       const auth = await tryAuthenticated(audioId, apiKey, candidates[0], signal);
       location = auth.location;
       usedAuth = true;
+      if (location && candidates[0]) usedPlace = candidates[0];
     }
 
     if (!location) {
