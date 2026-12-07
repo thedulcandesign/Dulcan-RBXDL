@@ -1,5 +1,6 @@
 import {incrementResourceCount} from '../lib/resource-counter.js';
 import {gunzipSync} from 'node:zlib';
+import downloadAudio from './download-audio.js';
 import {detectAudio,isApprovedAudioId,audioFilename} from '../lib/audio-core.js';
 const MAX=4*1024*1024,REDIRECTS=new Set([301,302,303,307,308]);
 class AssetError extends Error{constructor(status,message){super(message);this.status=status}}
@@ -71,7 +72,11 @@ export default async function(req,res){
  if(typeof id!=='string'||!/^\d{1,20}$/.test(id)||/^0+$/.test(id))return fail(400,'Invalid asset ID.');
  if(typeof token!=='string'||!token||token.length>2048)return fail(400,'Missing or invalid Cloudflare token. Click Retry check.');
  if(expectedType&&expectedType!=='Audio')return fail(400,'Invalid asset type.');
- if(expectedType==='Audio'&&!isApprovedAudioId(id,process.env.RBXDL_APPROVED_AUDIO_IDS))return fail(403,'This audio is not approved for download.');
+ if(expectedType==='Audio'){
+  // Use anonymous public delivery first; credentialed fallback remains explicitly authorized.
+  req.body={audioId:id,token};
+  return downloadAudio(req,res);
+ }
  const start=Date.now();
  try{
   const vr=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',body:new URLSearchParams({secret,response:token}),redirect:'error',signal:AbortSignal.timeout(10000)});
