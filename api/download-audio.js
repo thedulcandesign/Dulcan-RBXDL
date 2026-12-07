@@ -229,32 +229,28 @@ export default async function (req, res) {
     let usedPlace = null;
     let usedOrigin = resolved.label || null;
     let usedAuth = false;
-    const trace = [...resolved.trace];
-
     if (!location && apiKey) {
-      try {
-        const auth = await tryAuthenticated(audioId, apiKey, provided[0], signal);
-        location = auth.location;
-        usedAuth = true;
-        usedOrigin = 'api key';
-        if (provided[0]) usedPlace = provided[0];
-        trace.push({origin: 'api key', status: 200});
-      } catch (e) {
-        if (body?.mode !== 'detect' || !(e instanceof DownloadError) || ![403, 404].includes(e.status)) throw e;
-        trace.push({origin: 'api key', status: e.status});
+      // Only explicitly approved audio IDs may use the server credential.
+      for (const p of (provided.length ? [...new Set(provided)] : [null])) {
+        try {
+          const auth = await tryAuthenticated(audioId, apiKey, p, signal);
+          if (auth?.location) {
+            location = auth.location;
+            usedAuth = true;
+            usedOrigin = 'api key';
+            if (p) usedPlace = p;
+            break;
+          }
+        } catch (e) {
+          // Never retry authorization failures or rate limits.
+          if (!(e instanceof DownloadError) || e.status !== 404) throw e;
+        }
       }
-    }
-
-    if (body?.mode === 'detect') {
-      return res.status(200).json({
-        audioId, name: meta.name, duration: meta.duration, created: meta.created,
-        creator: meta.creator, origin: usedOrigin, place: usedPlace,
-        playable: !!location, trace
-      });
     }
 
     if (!location) {
       if (resolved.status === 404) upstreamError(404, 'Delivery');
+      if (resolved.status === 408) reject(504, 'Roblox delivery timed out.');
       if (resolved.status >= 500) upstreamError(resolved.status, 'Delivery');
       reject(403, 'Roblox denied public delivery. Check the audio permissions in Creator Dashboard and use an authorized experience.');
     }
