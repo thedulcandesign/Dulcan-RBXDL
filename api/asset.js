@@ -74,7 +74,7 @@ export default async function(req,res){
  if(expectedType&&expectedType!=='Audio')return fail(400,'Invalid asset type.');
  if(expectedType==='Audio'){
   // Use anonymous public delivery first; credentialed fallback remains explicitly authorized.
-  req.body={audioId:id,token};
+  req.body={audioId:id,token,ctx:body?.ctx,places:body?.places};
   return downloadAudio(req,res);
  }
  const start=Date.now();
