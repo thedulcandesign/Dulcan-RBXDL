@@ -7,16 +7,16 @@ function normalizeID(value){const s=value.trim();const m=s.match(/^(?:rbxassetid
 const PLACE_KEY='rbxdl:place';
 function placeCandidates(){
  const out=new Set();
- try{const qs=new URLSearchParams(location.search);for(const k of ['place','placeId','game','gameId']){const v=qs.get(k);if(v)out.add(v.replace(/\D/g,''))}}catch{}
- try{const s=localStorage.getItem(PLACE_KEY);if(s)out.add(s)}catch{}
- try{for(const a of document.querySelectorAll('a[href*="games/"]')){const m=a.href.match(/games\/(\d{6,})/);if(m)out.add(m[1])}}catch{}
- const manual=$('audio-place');const v=manual&&manual.value.trim();if(v&&/^\d{6,}$/.test(v))out.add(v);
- return [...out].filter(Boolean).slice(0,4)
+ const add=(value)=>{const v=String(value||'').trim();if(/^\d{6,20}$/.test(v))out.add(v)};
+ add($('audio-place')?.value);
+ try{const qs=new URLSearchParams(location.search);for(const k of ['place','placeId','game','gameId'])add(qs.get(k))}catch{}
+ try{add(localStorage.getItem(PLACE_KEY))}catch{}
+ return [...out].slice(0,4)
 }
 function ensurePlaceField(){
  if($('audio-place'))return;const anchor=$('public-audio-download');if(!anchor)return;
  const wrap=document.createElement('div');wrap.style.cssText='margin-top:8px;display:flex;gap:6px;align-items:center';
- wrap.innerHTML='<input id="audio-place" inputmode="numeric" autocomplete="off" placeholder="placeId del juego donde suena (si falla)" style="flex:1;min-width:0;padding:6px;border-radius:6px;border:1px solid #2e3140;background:#0e0f12;color:#e8e8e8;font:12px monospace">';
+ wrap.innerHTML='<input id="audio-place" aria-label="Place ID" inputmode="numeric" autocomplete="off" placeholder="placeId del juego donde suena (si falla)" style="flex:1;min-width:0;padding:6px;border-radius:6px;border:1px solid #2e3140;background:#0e0f12;color:#e8e8e8;font:12px monospace">';
  anchor.insertAdjacentElement('afterend',wrap)
 }
 function recordarPlace(r){
@@ -24,7 +24,7 @@ function recordarPlace(r){
  try{localStorage.setItem(PLACE_KEY,p)}catch{}
  const f=$('audio-place');if(f)f.value=p
 }
-window.addEventListener('load',()=>{ensurePlaceField();setTimeout(ensurePlaceField,1500)});
+// Reveal the optional place field only when an audio request needs it.
 
 let verificationTimer=null,verificationGeneration=0,lastAssetID=normalizeID(input.value),verificationState='waiting',configReady=false,configLoading=false;
 function check(){
@@ -149,7 +149,7 @@ $('download-form').onsubmit=async e=>{
   $('loading').querySelector('p').textContent=expectedType==='Audio'?'Audio detected · requesting original sound…':'Requesting original asset…';
   let downloaded;
   try{downloaded=await requestAssetWithRetry(id,expectedType)}catch(e){
-   if(info?.kind==='Audio'||expectedType==='Audio'){if(/access denied|authorization|access context/i.test(e.message))ensurePlaceField();displayEmote('Audio · '+(info?.name||id),/access denied|authorization|access context/i.test(e.message)?'Audio identified successfully. Roblox denied delivery of the original file. Add the placeId of the experience where it is used and retry.':'Audio detected. The original file could not be retrieved.',null)}
+   if(info?.kind==='Audio'||expectedType==='Audio'){if(/access denied|authorization|access context|placeId|denied delivery|restricted/i.test(e.message))ensurePlaceField();displayEmote('Audio · '+(info?.name||id),/access denied|authorization|access context|placeId|denied delivery|restricted/i.test(e.message)?'Audio identified successfully. Roblox denied delivery of the original file. Add the placeId of the experience where it is used and retry.':'Audio detected. The original file could not be retrieved.',null)}
    else if(info&&['Emote','Animation'].includes(info.kind))displayEmote(info.kind+' · '+info.name,'Roblox did not deliver the motion file. Marketplace metadata does not grant download access.',id);
    throw e
   }
