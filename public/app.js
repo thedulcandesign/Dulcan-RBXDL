@@ -29,7 +29,7 @@ function recordarPlace(r){
 
 let verificationTimer=null,verificationGeneration=0,lastAssetID=normalizeID(input.value),verificationState='waiting',configReady=false,configLoading=false;
 let autoTimer=null,autoGeneration=0,autoAttempted='',detectedAudio=null;
-let sourceBusy=false,sourceAttempted='';
+let sourceController=null;
 async function detectAudioMetadata(id){
  const isAudio=info=>info&&(/^(audio|sound|3)$/i.test(String(info.type||''))||Number(info.assetTypeId)===3||/^(audio|sound)$/i.test(String(info.kind||'')));
  const meta=fetch('/api/metadata?id='+encodeURIComponent(id),{cache:'no-store',signal:AbortSignal.timeout(10000)}).then(r=>r.ok?r.json():null).catch(()=>null);
@@ -38,36 +38,33 @@ async function detectAudioMetadata(id){
  return results.find(isAudio)||null;
 }
 async function detectSource(id){
- const panel=$('source-panel');if(!panel||sourceBusy||sourceAttempted===id||!token||busy||cloudBusy)return;
- const generation=autoGeneration,verificationToken=token;
- sourceAttempted=id;sourceBusy=true;token='';
- panel.hidden=false;panel.textContent='Rastreando origen del audio…';check();
- const active=()=>generation===autoGeneration&&normalizeID(input.value)===id;
+ const panel=$('source-panel');if(!panel)return;
+ sourceController?.abort();
+ const controller=new AbortController();sourceController=controller;
+ const generation=autoGeneration;
+ const active=()=>generation===autoGeneration&&normalizeID(input.value)===id&&!controller.signal.aborted;
+ panel.hidden=false;panel.textContent='Rastreando origen del audio…';
  try{
-  const r=await fetch('/api/audio',{method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({mode:'detect',audioId:id,token:verificationToken,places:placeCandidates()}),
-   cache:'no-store',signal:AbortSignal.timeout(35000)});
+  const qs=new URLSearchParams({id});
+  const r=await fetch('/api/audio-detect?'+qs,{cache:'no-store',
+   signal:AbortSignal.any([controller.signal,AbortSignal.timeout(12000)])});
   const j=await r.json();if(!active())return;
   if(!r.ok)throw Error(j.error||'Sin origen');
-  if(j.place&&validPlace(j.place)){ensurePlaceField();$('audio-place').value=j.place;
-   try{localStorage.setItem(PLACE_KEY+id,j.place)}catch{}}
   panel.textContent='';
   const head=document.createElement('strong');head.style.display='block';head.textContent=j.name||('Audio '+id);panel.append(head);
   const line=document.createElement('span');line.style.display='block';
   line.textContent=(j.creator?.type==='Group'?'Grupo ':'Autor ')+(j.creator?.name||'desconocido')
    +(j.duration?' · '+j.duration+'s':'')+(j.origin?' · origen: '+j.origin:' · sin contexto público');
   panel.append(line);
-  if(!j.playable){const w=document.createElement('em');w.style.display='block';w.textContent='No hay entrega pública autorizada; revisa los permisos en Creator Dashboard.';panel.append(w)}
+  if(!j.playable){const w=document.createElement('em');w.style.display='block';w.textContent=j.trace?.some(x=>x.status===408)?'La comprobación pública agotó su tiempo.':'Sin entrega pública confirmada: revisa los permisos del audio en Creator Dashboard.';panel.append(w)}
  }catch(e){if(active())panel.textContent=e.message}
- finally{
-  sourceBusy=false;
-  if(active())queueVerification(0);else check();
- }
+ finally{if(sourceController===controller)sourceController=null;}
 }
 function scheduleAudioDetection(){
  clearTimeout(autoTimer);
  const generation=++autoGeneration,id=normalizeID(input.value);
- detectedAudio=null;autoAttempted='';sourceAttempted='';
+ sourceController?.abort();sourceController=null;
+ detectedAudio=null;autoAttempted='';
  const panel=$('source-panel');if(panel){panel.hidden=true;panel.textContent='';}
  if(!/^[1-9]\d{0,19}$/.test(id))return;
  autoTimer=setTimeout(async()=>{
@@ -83,13 +80,12 @@ function scheduleAudioDetection(){
 }
 function maybeAutoAudio(){
  const id=normalizeID(input.value);
- if(!detectedAudio||detectedAudio.id!==id||autoAttempted===id||busy||cloudBusy||sourceBusy||!config.enabled||!token)return;
- if(sourceAttempted!==id&&$('source-panel')){detectSource(id);return;}
+ if(!detectedAudio||detectedAudio.id!==id||autoAttempted===id||busy||cloudBusy||!config.enabled||!token)return;
  autoAttempted=id;
  $('download-form').requestSubmit();
 }
 function check(){
- const idOk=!!normalizeID(input.value),keyOk=!!config.robloxConfigured||detectedAudio?.id===normalizeID(input.value)||$('expected-type').value==='Audio',locked=busy||cloudBusy||sourceBusy;
+ const idOk=!!normalizeID(input.value),keyOk=!!config.robloxConfigured||detectedAudio?.id===normalizeID(input.value)||$('expected-type').value==='Audio',locked=busy||cloudBusy;
  if($('cloud-convert'))$('cloud-convert').disabled=locked||!token||!config.cloudConvertConfigured||!current||current.blob.size>2*1024*1024;
  input.disabled=locked;
  const download=$('download');download.disabled=locked||!config.enabled||!idOk||!keyOk||!token;
