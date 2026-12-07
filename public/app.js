@@ -5,30 +5,44 @@ function normalizeID(value){const s=value.trim();const m=s.match(/^(?:rbxassetid
 
 /* ---- contexto de place: la entrega de audio se autoriza por experiencia --- */
 const PLACE_KEY='rbxdl:place:';
-const validPlace=p=>/^\d{6,20}$/.test(String(p||''));
-function placeCandidates(){
+const validPlace=p=>/^[1-9]\d{0,19}$/.test(String(p||''));
+function contextTokens(){
  const out=new Set();
- const add=(value)=>{const v=String(value||'').trim();if(/^\d{6,20}$/.test(v))out.add(v)};
- add($('audio-place')?.value);
- try{const qs=new URLSearchParams(location.search);for(const k of ['place','placeId','game','gameId'])add(qs.get(k))}catch{}
- try{add(localStorage.getItem(PLACE_KEY+normalizeID(input.value)))}catch{}
- return [...out].slice(0,4)
+ const push=(value,prefix='')=>{
+  for(const raw of String(value||'').split(',').slice(0,6)){
+   let s=raw.trim();if(!s)continue;
+   if(prefix&&validPlace(s))s=prefix+':'+s;
+   if(/^(?:(?:p|place|u|user|g|group|universe|uni):?[1-9]\d{0,19}|[1-9]\d{0,19})$/i.test(s)){out.add(s);continue}
+   try{const u=new URL(s);if(u.protocol==='https:'&&(u.hostname==='roblox.com'||u.hostname.endsWith('.roblox.com'))&&/^\/(?:games|experiences)\/[1-9]\d{0,19}(?:\/|$)/i.test(u.pathname))out.add(s)}catch{}
+  }
+ };
+ push($('audio-place')?.value);
+ try{const qs=new URLSearchParams(location.search);
+  for(const [k,p] of Object.entries({place:'p',placeId:'p',game:'p',gameId:'p',user:'u',userId:'u',group:'g',groupId:'g',universe:'uni',universeId:'uni',ctx:''}))for(const v of qs.getAll(k))push(v,p)
+ }catch{}
+ try{push(localStorage.getItem(PLACE_KEY+normalizeID(input.value)))}catch{}
+ return [...out].slice(0,6);
 }
 function ensurePlaceField(){
  if($('audio-place'))return;const anchor=$('public-audio-download');if(!anchor)return;
  const wrap=document.createElement('div');wrap.id='audio-place-wrap';wrap.style.cssText='margin-top:8px;display:flex;gap:6px;align-items:center';
- wrap.innerHTML='<input id="audio-place" aria-label="Place ID" inputmode="numeric" autocomplete="off" placeholder="placeId del juego donde suena (si falla)" style="flex:1;min-width:0;padding:6px;border-radius:6px;border:1px solid #2e3140;background:#0e0f12;color:#e8e8e8;font:12px monospace">';
- anchor.insertAdjacentElement('afterend',wrap)
+ const field=document.createElement('input');field.id='audio-place';field.setAttribute('aria-label','Authorized experience context');field.autocomplete='off';
+ field.placeholder='p:ID, u:ID, g:ID, uni:ID, game URL';field.style.cssText='flex:1;min-width:0;padding:6px;border-radius:6px;border:1px solid #2e3140;background:#0e0f12;color:#e8e8e8;font:12px monospace';
+ try{field.value=localStorage.getItem(PLACE_KEY+normalizeID(input.value))||''}catch{}
+ wrap.append(field);anchor.insertAdjacentElement('afterend',wrap)
 }
 function recordarPlace(r){
  const p=r.headers.get('X-RBXDL-Place'),id=normalizeID(input.value);if(!validPlace(p)||!id)return;
- try{localStorage.setItem(PLACE_KEY+id,p)}catch{}
- const f=$('audio-place');if(f)f.value=p
+ let prev=[];try{prev=String(localStorage.getItem(PLACE_KEY+id)||'').split(',').filter(Boolean)}catch{}
+ const list=[p,...prev.filter(x=>x!==p&&x!=='p:'+p)].slice(0,6);
+ try{localStorage.setItem(PLACE_KEY+id,list.join(','))}catch{}
+ const f=$('audio-place');if(f)f.value=list.join(',');
 }
 // Reveal the optional place field only when an audio request needs it.
 
 let verificationTimer=null,verificationGeneration=0,lastAssetID=normalizeID(input.value),verificationState='waiting',configReady=false,configLoading=false;
 let autoTimer=null,autoGeneration=0,autoAttempted='',detectedAudio=null;
+let sourceController=null;
 async function detectAudioMetadata(id){
  const isAudio=info=>info&&(/^(audio|sound|3)$/i.test(String(info.type||''))||Number(info.assetTypeId)===3||/^(audio|sound)$/i.test(String(info.kind||'')));
  const meta=fetch('/api/metadata?id='+encodeURIComponent(id),{cache:'no-store',signal:AbortSignal.timeout(10000)}).then(r=>r.ok?r.json():null).catch(()=>null);
@@ -36,16 +50,38 @@ async function detectAudioMetadata(id){
  const results=await Promise.all([meta,alternate]);
  return results.find(isAudio)||null;
 }
+async function detectSource(id){
+ const panel=$('source-panel');if(!panel)return;
+ sourceController?.abort();
+ const controller=new AbortController();sourceController=controller;
+ const generation=autoGeneration;
+ const active=()=>generation===autoGeneration&&normalizeID(input.value)===id&&!controller.signal.aborted;
+ panel.hidden=false;panel.textContent='Checking public audio source…';
+ try{
+  const qs=new URLSearchParams({id,ctx:contextTokens().join(',')});
+  const r=await fetch('/api/audio-detect?'+qs,{cache:'no-store',signal:AbortSignal.any([controller.signal,AbortSignal.timeout(12000)])});
+  const j=await r.json();if(!active())return;
+  if(!r.ok)throw Error(j.error||'Source unavailable');
+  const title=document.createElement('strong');title.textContent=j.name||('Audio '+id);title.style.display='block';
+  const line=document.createElement('span');line.textContent=(j.creator?.type==='Group'?'Group: ':'Creator: ')+(j.creator?.name||'Unknown')+(j.duration?' · '+j.duration+'s':'')+(j.origin?' · '+j.origin:'');
+  panel.replaceChildren(title,line);
+  if(!j.playable){const note=document.createElement('em');note.style.display='block';note.textContent='Public delivery not confirmed. An explicitly authorized context may be used with approved server credentials.';panel.append(note);ensurePlaceField()}
+ }catch(e){if(active())panel.textContent=e.message}
+ finally{if(sourceController===controller)sourceController=null}
+}
 function scheduleAudioDetection(){
  clearTimeout(autoTimer);
  const generation=++autoGeneration,id=normalizeID(input.value);
+ sourceController?.abort();sourceController=null;
  detectedAudio=null;autoAttempted='';
+ const panel=$('source-panel');if(panel){panel.hidden=true;panel.textContent='';}
  if(!/^[1-9]\d{0,19}$/.test(id))return;
  autoTimer=setTimeout(async()=>{
   try{
    const info=await detectAudioMetadata(id);
    if(generation!==autoGeneration||normalizeID(input.value)!==id||!info)return;
    detectedAudio={id,kind:'Audio',assetTypeId:3,name:info.name||'Audio '+id};
+   ensurePlaceField();detectSource(id);
    if(!busy&&!cloudBusy)$('expected-type').value='Audio';
    check();maybeAutoAudio();
   }catch{}
@@ -150,7 +186,7 @@ async function requestAssetWithRetry(id,expectedType){
    await sleep(350*(attempt-1));
    await renewDownloadVerification();
   }
-  const r=await fetch(expectedType==='Audio'?'/api/audio':'/api/asset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(expectedType==='Audio'?{audioId:id,token,places:placeCandidates()}:{id,token,expectedType,places:placeCandidates()}),cache:'no-store',signal:AbortSignal.timeout(45000)});
+  const r=await fetch(expectedType==='Audio'?'/api/audio':'/api/asset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(expectedType==='Audio'?{audioId:id,token,ctx:contextTokens()}:{id,token,expectedType,ctx:contextTokens()}),cache:'no-store',signal:AbortSignal.timeout(45000)});
   if(r.ok){if(expectedType==='Audio')recordarPlace(r);return await r.blob();}
   const j=await r.json().catch(()=>({error:'Service returned '+r.status}));
   const message=typeof j.error==='string'?j.error:'Service returned '+r.status;
@@ -208,7 +244,7 @@ if(listenButton){
   status.textContent='Looking for an available audio preview…';
   try{
    try{const m=await fetch('/api/metadata?id='+encodeURIComponent(id),{cache:'no-store',signal:AbortSignal.timeout(4500)});if(m.ok){const j=await m.json();if(j.type&&!/^(audio|sound|3)$/i.test(String(j.type)))throw Object.assign(Error('This asset is not audio.'),{notAudio:true});if(j.name)$('listen-title').textContent=j.name}}catch(e){if(e.notAudio)throw e}
-   const r=await fetch('/api/audio',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({audioId:id,token,preview:true,places:placeCandidates()}),cache:'no-store',signal:AbortSignal.timeout(40000)});
+   const r=await fetch('/api/audio',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({audioId:id,token,preview:true,ctx:contextTokens()}),cache:'no-store',signal:AbortSignal.timeout(40000)});
    if(!r.ok){if(r.status===403)ensurePlaceField();if(r.status===401||r.status===403||r.status===404)throw Error('Roblox did not provide playable public audio. Add the placeId of the experience where it is used, or check the Creator Store preview.');const j=await r.json().catch(()=>({}));throw Error(j.error||'Audio preview unavailable.');}
    recordarPlace(r);
    const blob=await r.blob(),ext=await identify(blob,'audio');const mime={ogg:'audio/ogg',mp3:'audio/mpeg',wav:'audio/wav',flac:'audio/flac',m4a:'audio/mp4',webm:'audio/webm'}[ext];if(!mime)throw Error('Unsupported audio format.');
@@ -228,7 +264,7 @@ $('public-audio-download').onclick=async()=>{
  try{
   const r=await fetch('/api/audio',{
    method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({audioId:id,token,places:placeCandidates()}),cache:'no-store',signal:AbortSignal.timeout(40000)
+   body:JSON.stringify({audioId:id,token,ctx:contextTokens()}),cache:'no-store',signal:AbortSignal.timeout(40000)
   });
   if(!r.ok){
    if(r.status===403)ensurePlaceField();
