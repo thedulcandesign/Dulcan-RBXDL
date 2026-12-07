@@ -29,6 +29,7 @@ function recordarPlace(r){
 
 let verificationTimer=null,verificationGeneration=0,lastAssetID=normalizeID(input.value),verificationState='waiting',configReady=false,configLoading=false;
 let autoTimer=null,autoGeneration=0,autoAttempted='',detectedAudio=null;
+let sourceController=null;
 async function detectAudioMetadata(id){
  const isAudio=info=>info&&(/^(audio|sound|3)$/i.test(String(info.type||''))||Number(info.assetTypeId)===3||/^(audio|sound)$/i.test(String(info.kind||'')));
  const meta=fetch('/api/metadata?id='+encodeURIComponent(id),{cache:'no-store',signal:AbortSignal.timeout(10000)}).then(r=>r.ok?r.json():null).catch(()=>null);
@@ -36,16 +37,42 @@ async function detectAudioMetadata(id){
  const results=await Promise.all([meta,alternate]);
  return results.find(isAudio)||null;
 }
+async function detectSource(id){
+ const panel=$('source-panel');if(!panel)return;
+ sourceController?.abort();
+ const controller=new AbortController();sourceController=controller;
+ const generation=autoGeneration;
+ const active=()=>generation===autoGeneration&&normalizeID(input.value)===id&&!controller.signal.aborted;
+ panel.hidden=false;panel.textContent='Rastreando origen del audio…';
+ try{
+  const qs=new URLSearchParams({id});
+  const r=await fetch('/api/audio-detect?'+qs,{cache:'no-store',
+   signal:AbortSignal.any([controller.signal,AbortSignal.timeout(12000)])});
+  const j=await r.json();if(!active())return;
+  if(!r.ok)throw Error(j.error||'Sin origen');
+  panel.textContent='';
+  const head=document.createElement('strong');head.style.display='block';head.textContent=j.name||('Audio '+id);panel.append(head);
+  const line=document.createElement('span');line.style.display='block';
+  line.textContent=(j.creator?.type==='Group'?'Grupo ':'Autor ')+(j.creator?.name||'desconocido')
+   +(j.duration?' · '+j.duration+'s':'')+(j.origin?' · origen: '+j.origin:' · sin contexto público');
+  panel.append(line);
+  if(!j.playable){const w=document.createElement('em');w.style.display='block';w.textContent=j.trace?.some(x=>x.status===408)?'La comprobación pública agotó su tiempo.':'Sin entrega pública confirmada: revisa los permisos del audio en Creator Dashboard.';panel.append(w)}
+ }catch(e){if(active())panel.textContent=e.message}
+ finally{if(sourceController===controller)sourceController=null;}
+}
 function scheduleAudioDetection(){
  clearTimeout(autoTimer);
  const generation=++autoGeneration,id=normalizeID(input.value);
+ sourceController?.abort();sourceController=null;
  detectedAudio=null;autoAttempted='';
+ const panel=$('source-panel');if(panel){panel.hidden=true;panel.textContent='';}
  if(!/^[1-9]\d{0,19}$/.test(id))return;
  autoTimer=setTimeout(async()=>{
   try{
    const info=await detectAudioMetadata(id);
    if(generation!==autoGeneration||normalizeID(input.value)!==id||!info)return;
    detectedAudio={id,kind:'Audio',assetTypeId:3,name:info.name||'Audio '+id};
+   detectSource(id);
    if(!busy&&!cloudBusy)$('expected-type').value='Audio';
    check();maybeAutoAudio();
   }catch{}
