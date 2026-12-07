@@ -4,24 +4,25 @@ let token='',widget=null,config={},busy=false,current=null,url=null,cloudBusy=fa
 function normalizeID(value){const s=value.trim();const m=s.match(/^(?:rbxassetid:\/\/)?(\d{1,20})$/i);if(m)return m[1];try{const u=new URL(s);if(u.protocol==='https:'&&(u.hostname==='roblox.com'||u.hostname.endsWith('.roblox.com'))){const n=u.searchParams.get('id')||u.pathname.match(/\/(?:catalog|library|asset|store\/asset)\/(\d{1,20})(?:\/|$)/)?.[1];if(n&&/^\d{1,20}$/.test(n))return n}}catch{}return ''}
 
 /* ---- contexto de place: la entrega de audio se autoriza por experiencia --- */
-const PLACE_KEY='rbxdl:place';
+const PLACE_KEY='rbxdl:place:';
+const validPlace=p=>/^\d{6,20}$/.test(String(p||''));
 function placeCandidates(){
  const out=new Set();
  const add=(value)=>{const v=String(value||'').trim();if(/^\d{6,20}$/.test(v))out.add(v)};
  add($('audio-place')?.value);
  try{const qs=new URLSearchParams(location.search);for(const k of ['place','placeId','game','gameId'])add(qs.get(k))}catch{}
- try{add(localStorage.getItem(PLACE_KEY))}catch{}
+ try{add(localStorage.getItem(PLACE_KEY+normalizeID(input.value)))}catch{}
  return [...out].slice(0,4)
 }
 function ensurePlaceField(){
  if($('audio-place'))return;const anchor=$('public-audio-download');if(!anchor)return;
- const wrap=document.createElement('div');wrap.style.cssText='margin-top:8px;display:flex;gap:6px;align-items:center';
+ const wrap=document.createElement('div');wrap.id='audio-place-wrap';wrap.style.cssText='margin-top:8px;display:flex;gap:6px;align-items:center';
  wrap.innerHTML='<input id="audio-place" aria-label="Place ID" inputmode="numeric" autocomplete="off" placeholder="placeId del juego donde suena (si falla)" style="flex:1;min-width:0;padding:6px;border-radius:6px;border:1px solid #2e3140;background:#0e0f12;color:#e8e8e8;font:12px monospace">';
  anchor.insertAdjacentElement('afterend',wrap)
 }
 function recordarPlace(r){
- const p=r.headers.get('X-RBXDL-Place');if(!p)return;
- try{localStorage.setItem(PLACE_KEY,p)}catch{}
+ const p=r.headers.get('X-RBXDL-Place'),id=normalizeID(input.value);if(!validPlace(p)||!id)return;
+ try{localStorage.setItem(PLACE_KEY+id,p)}catch{}
  const f=$('audio-place');if(f)f.value=p
 }
 // Reveal the optional place field only when an audio request needs it.
@@ -64,7 +65,7 @@ function check(){
  $('download-hint').textContent=!idOk?'Enter a valid asset ID or Roblox asset URL.':!keyOk?'Roblox server authorization is not configured.':!token?'Waiting for verification.':'Ready to download authorized asset '+normalizeID(input.value)+'.';
  $('verification-recovery').hidden=verificationState!=='error'||locked;
  const status=$('public-audio-status');
- if(status){status.textContent=locked?'Processing request…':!configReady?'Checking server configuration…':!config.enabled?'Turnstile is not configured for this deployment. Set its site key and secret in the Vercel environment.':verificationState==='error'?'Verification failed. Retry below; check that the current hostname is allowed by Turnstile.':!idOk?'Enter a valid Roblox asset ID.':!token?'Waiting for Cloudflare verification…':'Verification passed. Public audio download is ready.';if(!configReady&&verificationState==='error')status.textContent='Could not load configuration. Use Retry verification.';}
+ if(status){status.textContent=locked?'Processing request…':!configReady?'Checking server configuration…':!config.enabled?'Turnstile is not configured for this deployment. Set its site key and secret in the Vercel environment.':verificationState==='error'?'Verification failed. Retry below; check that the current hostname is allowed by Turnstile.':!idOk?'Enter a valid Roblox asset ID.':!token?'Waiting for Cloudflare verification…':'Verification passed. Ready to request audio.';if(!configReady&&verificationState==='error')status.textContent='Could not load configuration. Use Retry verification.';}
 
 }
 function verificationStatus(state,message){verificationState=state;$('verify').textContent=message;check()}
@@ -90,7 +91,7 @@ function queueVerification(delay=450,allowBusy=false){
 async function start(){if(configLoading)return;configLoading=true;try{const r=await fetch('/api/config',{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('Configuration unavailable');config=await r.json();configReady=true;$('roblox-status').textContent=config.robloxConfigured?'Server key configured':'Server key unavailable';$('service-mode').textContent=config.enabled?'Live authorized downloads':'Remote downloads unavailable';if(config.enabled)queueVerification(0);else verificationStatus('error','Remote verification is not configured.');}catch(e){configReady=false;verificationStatus('error','Remote verification unavailable. Retry.');}finally{configLoading=false;check();}}
 window.addEventListener('load',()=>{start();scheduleAudioDetection();});
 $('retry').onclick=()=>{if(configReady&&config.enabled)queueVerification(0);else start();};
-input.addEventListener('input',()=>{const n=normalizeID(input.value);if(n&&input.value!==n)input.value=n;if(n!==lastAssetID){lastAssetID=n;clearAudioListen();$('asset-inspection').hidden=true;$('emote-info').hidden=true;$('expected-type').value='';$('error-text').textContent='';if(!$('error').hidden)state('');scheduleAudioDetection();queueVerification(450)}else check();});
+input.addEventListener('input',()=>{const n=normalizeID(input.value);if(n&&input.value!==n)input.value=n;if(n!==lastAssetID){lastAssetID=n;$('audio-place-wrap')?.remove();clearAudioListen();$('asset-inspection').hidden=true;$('emote-info').hidden=true;$('expected-type').value='';$('error-text').textContent='';if(!$('error').hidden)state('');scheduleAudioDetection();queueVerification(450)}else check();});
 function state(s){for(const x of ['loading','error','result'])$(x).hidden=x!==s}
 function error(e){$('error-text').textContent=e.message||String(e);state('error')}
 
@@ -145,7 +146,7 @@ async function requestAssetWithRetry(id,expectedType){
    await renewDownloadVerification();
   }
   const r=await fetch(expectedType==='Audio'?'/api/audio':'/api/asset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(expectedType==='Audio'?{audioId:id,token,places:placeCandidates()}:{id,token,expectedType,places:placeCandidates()}),cache:'no-store',signal:AbortSignal.timeout(45000)});
-  if(r.ok){recordarPlace(r);return await r.blob();}
+  if(r.ok){if(expectedType==='Audio')recordarPlace(r);return await r.blob();}
   const j=await r.json().catch(()=>({error:'Service returned '+r.status}));
   const message=typeof j.error==='string'?j.error:'Service returned '+r.status;
   const unexpectedHost=/^unrecognized asset host\.?$/i.test(message.trim());
@@ -174,7 +175,7 @@ $('download-form').onsubmit=async e=>{
   $('loading').querySelector('p').textContent=expectedType==='Audio'?'Audio detected · requesting original sound…':'Requesting original asset…';
   let downloaded;
   try{downloaded=await requestAssetWithRetry(id,expectedType)}catch(e){
-   if(info?.kind==='Audio'||expectedType==='Audio'){if(/access denied|authorization|access context|placeId|denied delivery|restricted/i.test(e.message))ensurePlaceField();displayEmote('Audio · '+(info?.name||id),/access denied|authorization|access context|placeId|denied delivery|restricted/i.test(e.message)?'Audio identified successfully. Roblox denied delivery of the original file. Add the placeId of the experience where it is used and retry.':'Audio detected. The original file could not be retrieved.',null)}
+   if(info?.kind==='Audio'||expectedType==='Audio'){if(/access denied|authorization|access context|placeId|denied delivery|restricted/i.test(e.message)){ensurePlaceField();e=new Error('Roblox denied access to this audio. Check its permissions in Creator Dashboard and enter your authorized experience ID if needed.');} }
    else if(info&&['Emote','Animation'].includes(info.kind))displayEmote(info.kind+' · '+info.name,'Roblox did not deliver the motion file. Marketplace metadata does not grant download access.',id);
    throw e
   }
