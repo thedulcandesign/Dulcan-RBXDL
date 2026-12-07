@@ -69,7 +69,7 @@ window.addEventListener('storage',e=>{if(e.key===countKey){const n=Number(e.newV
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshGlobalCount();});
 
 function save(blob,name){const u=URL.createObjectURL(blob),link=document.createElement('a');link.href=u;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(u),2000);}
-async function identify(blob,name){const b=new Uint8Array(await blob.slice(0,64).arrayBuffer()),t=new TextDecoder().decode(b),lower=name.toLowerCase();if(/^version [1-7]\.\d\d/.test(t))return 'mesh';if(t.startsWith('glTF'))return 'glb';if(t.startsWith('Kaydara FBX')||lower.endsWith('.fbx'))return 'fbx';if(t.startsWith('OggS'))return 'ogg';if(t.startsWith('RIFF')&&t.slice(8,12)==='WAVE')return 'wav';if(t.startsWith('ID3')||(b[0]===255&&(b[1]&224)===224))return 'mp3';if(b[0]===137&&t.slice(1,4)==='PNG')return 'png';if(b[0]===255&&b[1]===216)return 'jpg';if(t.startsWith('GIF8'))return 'gif';if(t.startsWith('RIFF')&&t.slice(8,12)==='WEBP')return 'webp';if(t.slice(4,8)==='ftyp')return 'mp4';if(t.startsWith('<roblox!'))return 'rbxm';if(t.trimStart().startsWith('<roblox')||lower.endsWith('.rbxmx'))return 'rbxmx';if(lower.endsWith('.obj'))return 'obj';return 'bin'}
+async function identify(blob,name){const b=new Uint8Array(await blob.slice(0,64).arrayBuffer()),t=new TextDecoder().decode(b),lower=name.toLowerCase();if(/^version [1-7]\.\d\d/.test(t))return 'mesh';if(t.startsWith('glTF'))return 'glb';if(t.startsWith('Kaydara FBX')||lower.endsWith('.fbx'))return 'fbx';if(t.startsWith('OggS'))return 'ogg';if(t.startsWith('fLaC'))return 'flac';if(t.slice(4,8)==='ftyp'&&/^(audio\/mp4|audio\/x-m4a)$/i.test(blob.type))return 'm4a';if(b[0]===0x1a&&b[1]===0x45&&b[2]===0xdf&&b[3]===0xa3&&blob.type==='audio/webm')return 'webm';if(t.startsWith('RIFF')&&t.slice(8,12)==='WAVE')return 'wav';if(t.startsWith('ID3')||(b[0]===255&&(b[1]&224)===224))return 'mp3';if(b[0]===137&&t.slice(1,4)==='PNG')return 'png';if(b[0]===255&&b[1]===216)return 'jpg';if(t.startsWith('GIF8'))return 'gif';if(t.startsWith('RIFF')&&t.slice(8,12)==='WEBP')return 'webp';if(t.slice(4,8)==='ftyp')return 'mp4';if(t.startsWith('<roblox!'))return 'rbxm';if(t.trimStart().startsWith('<roblox')||lower.endsWith('.rbxmx'))return 'rbxmx';if(lower.endsWith('.obj'))return 'obj';return 'bin'}
 function safeBase(name,fallback='asset'){const s=String(name||'').normalize('NFC').replace(/[^\S\r\n]+/g,' ').replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g,'_').replace(/^[. ]+|[. ]+$/g,'').slice(0,160).replace(/[. ]+$/g,'');return !s||/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(s)?fallback:s}
 function isImage(ext){return ['png','jpg','gif','webp'].includes(ext)}
 function fileBase(name){return safeBase(String(name||'').replace(/\.(mesh|obj|glb|fbx|rbxm|rbxmx|ogg|mp3|wav|png|jpe?g|gif|webp|mp4|bin)$/i,''))}
@@ -77,7 +77,7 @@ async function remoteName(id){try{const r=await fetch('/api/metadata?id='+encode
 let linkedAnimation=null;
 function displayEmote(title,message,id=null,linked=null){$('emote-info').hidden=false;$('emote-title').textContent=title;$('emote-text').textContent=message;linkedAnimation=linked;$('emote-linked').hidden=!linked;$('emote-market').hidden=!id;if(id)$('emote-market').href='https://www.roblox.com/catalog/'+encodeURIComponent(id)}
 $('emote-linked').onclick=()=>{if(!linkedAnimation||busy||cloudBusy)return;input.value=linkedAnimation;input.dispatchEvent(new Event('input',{bubbles:true}));input.focus()};
-async function show(blob,name,remote=false){let ext=await identify(blob,name);const animation=await inspectAnimation(blob,ext);$('animation-note').hidden=!animation.note;$('animation-note').textContent=animation.note||'';if(animation.linked)displayEmote('Animation reference','Linked animation ID: '+animation.linked+'. Select it to check download access.',null,animation.linked);current={blob,name:remote?safeBase(name):fileBase(name),ext};if(url)URL.revokeObjectURL(url);const mime={mp3:'audio/mpeg',ogg:'audio/ogg',wav:'audio/wav',png:'image/png',jpg:'image/jpeg',gif:'image/gif',webp:'image/webp',mp4:'video/mp4'}[ext];if(mime)blob=blob.slice(0,blob.size,mime);url=URL.createObjectURL(blob);$('asset-name').textContent=current.name+'.'+ext;$('asset-meta').replaceChildren(...[ext.toUpperCase(),(blob.size/1024).toFixed(1)+' KB','Authorized / local'].map(t=>{let el=document.createElement('span');el.textContent=t;return el}));let mesh=['mesh','obj','glb','fbx'].includes(ext),anim=['keyframe','curve','binary-curve'].includes(animation.kind)||['glb','fbx'].includes(ext),audio=['wav','ogg','mp3'].includes(ext),image=isImage(ext);$('format-label').hidden=image;$('format').hidden=image;if(image){current.name=fileBase(current.name);$('asset-name').textContent=current.name+'.png';}$('mesh-open').hidden=!mesh;$('anim-open').hidden=!anim;$('audio-preview').hidden=!audio;$('image-preview').hidden=!image;$('audio').pause();$('audio').removeAttribute('src');if(audio)$('audio').src=url;if(image)$('image').src=url;const formats=image?['PNG']:['Original ('+ext.toUpperCase()+')',...(mesh?['OBJ','GLB']:[]),...(anim&&!mesh?['GLB']:[]),...(audio&&ext!=='wav'?['WAV']:[]),...(audio&&ext!=='mp3'?['MP3']:[])];$('format').replaceChildren(...formats.map((f,i)=>new Option(f,image?(ext==='png'?'original':'PNG'):i===0?'original':f)));$('cloud-tools').hidden=!audio||!config.cloudConvertConfigured;$('cloud-result').hidden=true;$('cloud-status').textContent=audio&&blob.size>2*1024*1024?'Cloud conversion limit: 2 MB. Use local conversion.':'';check();state('result')}
+async function show(blob,name,remote=false){let ext=await identify(blob,name);const animation=await inspectAnimation(blob,ext);$('animation-note').hidden=!animation.note;$('animation-note').textContent=animation.note||'';if(animation.linked)displayEmote('Animation reference','Linked animation ID: '+animation.linked+'. Select it to check download access.',null,animation.linked);current={blob,name:remote?safeBase(name):fileBase(name),ext};if(url)URL.revokeObjectURL(url);const mime={mp3:'audio/mpeg',ogg:'audio/ogg',wav:'audio/wav',flac:'audio/flac',m4a:'audio/mp4',webm:'audio/webm',png:'image/png',jpg:'image/jpeg',gif:'image/gif',webp:'image/webp',mp4:'video/mp4'}[ext];if(mime)blob=blob.slice(0,blob.size,mime);url=URL.createObjectURL(blob);$('asset-name').textContent=current.name+'.'+ext;$('asset-meta').replaceChildren(...[ext.toUpperCase(),(blob.size/1024).toFixed(1)+' KB','Authorized / local'].map(t=>{let el=document.createElement('span');el.textContent=t;return el}));let mesh=['mesh','obj','glb','fbx'].includes(ext),anim=['keyframe','curve','binary-curve'].includes(animation.kind)||['glb','fbx'].includes(ext),audio=['wav','ogg','mp3','flac','m4a','webm'].includes(ext),image=isImage(ext);$('format-label').hidden=image;$('format').hidden=image;if(image){current.name=fileBase(current.name);$('asset-name').textContent=current.name+'.png';}$('mesh-open').hidden=!mesh;$('anim-open').hidden=!anim;$('audio-preview').hidden=!audio;$('image-preview').hidden=!image;$('audio').pause();$('audio').removeAttribute('src');if(audio)$('audio').src=url;if(image)$('image').src=url;const formats=image?['PNG']:['Original ('+ext.toUpperCase()+')',...(mesh?['OBJ','GLB']:[]),...(anim&&!mesh?['GLB']:[]),...(audio&&ext!=='wav'?['WAV']:[]),...(audio&&ext!=='mp3'?['MP3']:[])];$('format').replaceChildren(...formats.map((f,i)=>new Option(f,image?(ext==='png'?'original':'PNG'):i===0?'original':f)));$('cloud-tools').hidden=!audio||!config.cloudConvertConfigured;$('cloud-result').hidden=true;$('cloud-status').textContent=audio&&blob.size>2*1024*1024?'Cloud conversion limit: 2 MB. Use local conversion.':'';check();state('result')}
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function renewDownloadVerification(){
  queueVerification(0,true);
@@ -96,7 +96,7 @@ async function requestAssetWithRetry(id,expectedType){
    await sleep(350*(attempt-1));
    await renewDownloadVerification();
   }
-  const r=await fetch('/api/asset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,token,expectedType}),cache:'no-store',signal:AbortSignal.timeout(45000)});
+  const r=await fetch(expectedType==='Audio'?'/api/audio':'/api/asset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(expectedType==='Audio'?{audioId:id,token}:{id,token,expectedType}),cache:'no-store',signal:AbortSignal.timeout(45000)});
   if(r.ok)return await r.blob();
   const j=await r.json().catch(()=>({error:'Service returned '+r.status}));
   const message=typeof j.error==='string'?j.error:'Service returned '+r.status;
@@ -152,9 +152,9 @@ if(listenButton){
   status.textContent='Looking for an available audio preview…';
   try{
    try{const m=await fetch('/api/metadata?id='+encodeURIComponent(id),{cache:'no-store',signal:AbortSignal.timeout(4500)});if(m.ok){const j=await m.json();if(j.type&&!/^(audio|sound|3)$/i.test(String(j.type)))throw Object.assign(Error('This asset is not audio.'),{notAudio:true});if(j.name)$('listen-title').textContent=j.name}}catch(e){if(e.notAudio)throw e}
-   const r=await fetch('/api/download-audio',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({audioId:id,token,preview:true}),cache:'no-store',signal:AbortSignal.timeout(40000)});
+   const r=await fetch('/api/audio',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({audioId:id,token,preview:true}),cache:'no-store',signal:AbortSignal.timeout(40000)});
    if(!r.ok){if(r.status===401||r.status===403||r.status===404)throw Error('Roblox did not provide playable public audio. Check the Creator Store preview.');const j=await r.json().catch(()=>({}));throw Error(j.error||'Audio preview unavailable.');}
-   const blob=await r.blob(),ext=await identify(blob,'audio');const mime={ogg:'audio/ogg',mp3:'audio/mpeg',wav:'audio/wav'}[ext];if(!mime)throw Error('Unsupported audio format.');
+   const blob=await r.blob(),ext=await identify(blob,'audio');const mime={ogg:'audio/ogg',mp3:'audio/mpeg',wav:'audio/wav',flac:'audio/flac',m4a:'audio/mp4',webm:'audio/webm'}[ext];if(!mime)throw Error('Unsupported audio format.');
    listenUrl=URL.createObjectURL(blob.slice(0,blob.size,mime));player.src=listenUrl;player.hidden=false;status.textContent='Audio ready. Press play to listen.';registerPersonalLoad();
    try{await player.play();status.textContent='Audio preview ready.'}catch{}
   }catch(e){status.textContent=e.message||'Audio preview unavailable.'}
@@ -169,7 +169,7 @@ $('public-audio-download').onclick=async()=>{
  $('emote-info').hidden=true;
  $('loading').querySelector('p').textContent='Checking anonymous public audio delivery…';
  try{
-  const r=await fetch('/api/download-audio',{
+  const r=await fetch('/api/audio',{
    method:'POST',headers:{'Content-Type':'application/json'},
    body:JSON.stringify({audioId:id,token}),cache:'no-store',signal:AbortSignal.timeout(40000)
   });
@@ -178,10 +178,10 @@ $('public-audio-download').onclick=async()=>{
    throw Error(typeof j.error==='string'?j.error:'Audio service returned HTTP '+r.status);
   }
   const blob=await r.blob();
-  if(await identify(blob,'audio')!=='ogg')throw Error('The returned file is not OGG audio.');
+  const ext=await identify(blob,'audio');if(!['ogg','mp3','wav','flac','m4a','webm'].includes(ext))throw Error('Unsupported audio format.');
   await show(blob,'roblox_audio_'+id,true);registerPersonalLoad();
-  save(blob,'roblox_audio_'+id+'.ogg');
-  $('convert-status').textContent='OGG download started.';
+  save(blob,'roblox_audio_'+id+'.'+ext);
+  $('convert-status').textContent=ext.toUpperCase()+' download started.';
  }catch(e){error(e)}
  finally{busy=false;queueVerification(0);}
 };
