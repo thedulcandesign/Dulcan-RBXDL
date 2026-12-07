@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as zlib from 'node:zlib';
+import {decodeAudioPayload} from '../lib/audio-compression.js';
+const original = Buffer.from('OggS' + 'a'.repeat(1000));
+test('preserves raw audio', () => assert.deepEqual(decodeAudioPayload(original), original));
+test('decodes gzip', () => assert.deepEqual(decodeAudioPayload(zlib.gzipSync(original)), original));
+test('decodes zstd', {skip: !zlib.zstdCompressSync}, () => assert.deepEqual(decodeAudioPayload(zlib.zstdCompressSync(original)), original));
+test('rejects oversized decompression', () => assert.throws(() => decodeAudioPayload(zlib.gzipSync(original), 256)));
+test('rejects invalid zstd', () => assert.throws(() => decodeAudioPayload(Buffer.from([0x28,0xb5,0x2f,0xfd,0xff]))));
