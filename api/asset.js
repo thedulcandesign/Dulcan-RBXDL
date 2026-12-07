@@ -1,5 +1,6 @@
 import {incrementResourceCount} from '../lib/resource-counter.js';
 import {gunzipSync} from 'node:zlib';
+import {detectAudio,isApprovedAudioId,audioFilename} from '../lib/audio-core.js';
 const MAX=4*1024*1024,REDIRECTS=new Set([301,302,303,307,308]);
 class AssetError extends Error{constructor(status,message){super(message);this.status=status}}
 function validateCDN(value,id){
@@ -45,7 +46,7 @@ async function downloadCDN(initial,id,signal){
   let data=await readLimited(r);
   if(data[0]===31&&data[1]===139){try{data=gunzipSync(data,{maxOutputLength:MAX})}catch{throw new AssetError(502,'Roblox returned an invalid or oversized compressed asset.')}}
   if(!data.length||data.subarray(0,100).toString('utf8').trimStart().toLowerCase().startsWith('<!doctype html'))throw new AssetError(502,'Invalid asset file.');
-  return {data,host:u.hostname};
+  return {data,host:u.hostname,contentType:ct};
  }
  throw new AssetError(502,'Too many Roblox CDN redirects.');
 }
@@ -70,6 +71,7 @@ export default async function(req,res){
  if(typeof id!=='string'||!/^\d{1,20}$/.test(id)||/^0+$/.test(id))return fail(400,'Invalid asset ID.');
  if(typeof token!=='string'||!token||token.length>2048)return fail(400,'Missing or invalid Cloudflare token. Click Retry check.');
  if(expectedType&&expectedType!=='Audio')return fail(400,'Invalid asset type.');
+ if(expectedType==='Audio'&&!isApprovedAudioId(id,process.env.RBXDL_APPROVED_AUDIO_IDS))return fail(403,'This audio is not approved for download.');
  const start=Date.now();
  try{
   const vr=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',body:new URLSearchParams({secret,response:token}),redirect:'error',signal:AbortSignal.timeout(10000)});
@@ -78,10 +80,12 @@ export default async function(req,res){
   if(!verify.success||verify.action!=='asset_download'||!isAllowedHostname(verify.hostname))return fail(403,'Cloudflare verification failed. Click Retry check.');
   const signal=AbortSignal.timeout(25000);
   const location=await resolveAsset(id,apiKey,expectedType,signal);
-  const {data,host}=await downloadCDN(location,id,signal);
-  if(expectedType==='Audio'){const head=data.subarray(0,12);if(!(head.toString('ascii',0,4)==='OggS'||head.toString('ascii',0,3)==='ID3'||(head[0]===255&&(head[1]&224)===224)||(head.toString('ascii',0,4)==='RIFF'&&head.toString('ascii',8,12)==='WAVE')))throw new AssetError(415,'The returned file is not a supported audio format.')}
+  const {data,host,contentType}=await downloadCDN(location,id,signal);
+  const audio=detectAudio(data,contentType);
+  if(expectedType==='Audio'&&!audio)throw new AssetError(415,'The returned file is not a supported audio format.');
+  if(audio&&!isApprovedAudioId(id,process.env.RBXDL_APPROVED_AUDIO_IDS))throw new AssetError(403,'This audio is not approved for download.');
   console.info(JSON.stringify({event:'asset_download_ok',id,host,bytes:data.length,ms:Date.now()-start}));
   await incrementResourceCount();
-  res.setHeader('Content-Type','application/octet-stream');res.setHeader('Content-Length',String(data.length));return res.status(200).send(data)
+  res.setHeader('Content-Type',audio?.mime||'application/octet-stream');if(audio)res.setHeader('Content-Disposition','attachment; filename="'+audioFilename('',id,audio.extension)+'"');res.setHeader('Content-Length',String(data.length));return res.status(200).send(data)
  }catch(e){const status=e instanceof AssetError?e.status:['TimeoutError','AbortError'].includes(e?.name)?504:502;console.warn(JSON.stringify({event:'asset_download_failed',id,status,ms:Date.now()-start}));return fail(status,e instanceof AssetError?e.message:status===504?'Roblox request timed out.':'Asset service unavailable.')}
 }
