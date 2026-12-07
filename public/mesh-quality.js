@@ -62,3 +62,18 @@ export async function objPackage(mesh,name='mesh') {
     return new Blob([zipSync(files,{level:1})],{type:'application/zip'});
   }finally{material.dispose()}
 }
+
+// Normal repair changes shading only. Never move vertices, remove faces, or weld UV seams.
+export function normalVariant(source, mode) {
+  if (mode === 'original') return source;
+  if (mode !== 'smooth' && mode !== 'flat') throw Error('Invalid normal mode.');
+  const count=source.index?.count??source.getAttribute('position').count;
+  if (mode==='flat' && count>1500000) throw Error('Flat shading preview exceeds the safe memory limit.');
+  const g=mode==='flat'&&source.index?source.toNonIndexed():source.clone();
+  g.deleteAttribute('normal');
+  g.deleteAttribute('tangent'); // old tangents no longer match repaired normals
+  g.computeVertexNormals();
+  g.computeBoundingBox();g.computeBoundingSphere();
+  g.userData={...source.userData,normalMode:mode};
+  return g;
+}
