@@ -27,6 +27,30 @@ function recordarPlace(r){
 // Reveal the optional place field only when an audio request needs it.
 
 let verificationTimer=null,verificationGeneration=0,lastAssetID=normalizeID(input.value),verificationState='waiting',configReady=false,configLoading=false;
+let autoTimer=null,autoGeneration=0,autoAttempted='',detectedAudio=null;
+function scheduleAudioDetection(){
+ clearTimeout(autoTimer);
+ const generation=++autoGeneration,id=normalizeID(input.value);
+ detectedAudio=null;autoAttempted='';
+ if(!/^[1-9]\d{0,19}$/.test(id))return;
+ autoTimer=setTimeout(async()=>{
+  try{
+   const r=await fetch('/api/metadata?id='+encodeURIComponent(id),{cache:'no-store',signal:AbortSignal.timeout(10000)});
+   if(!r.ok)return;
+   const info=await r.json();
+   if(generation!==autoGeneration||normalizeID(input.value)!==id||!(/^(audio|sound|3)$/i.test(String(info.type||''))))return;
+   detectedAudio={id,kind:'Audio',assetTypeId:3,name:info.name||'Audio '+id};
+   if(!busy&&!cloudBusy)$('expected-type').value='Audio';
+   maybeAutoAudio();
+  }catch{}
+ },700);
+}
+function maybeAutoAudio(){
+ const id=normalizeID(input.value);
+ if(!detectedAudio||detectedAudio.id!==id||autoAttempted===id||busy||cloudBusy||!config.enabled||!config.robloxConfigured||!token)return;
+ autoAttempted=id;
+ $('download-form').requestSubmit();
+}
 function check(){
  const idOk=!!normalizeID(input.value),keyOk=!!config.robloxConfigured,locked=busy||cloudBusy;
  if($('cloud-convert'))$('cloud-convert').disabled=locked||!token||!config.cloudConvertConfigured||!current||current.blob.size>2*1024*1024;
@@ -55,7 +79,7 @@ function queueVerification(delay=450,allowBusy=false){
    $('turnstile').replaceChildren();
    const active=()=>generation===verificationGeneration;
    widget=window.turnstile.render('#turnstile',{sitekey:config.sitekey,theme:'dark',appearance:'interaction-only',execution:'render',retry:'auto','retry-interval':4000,'refresh-expired':'auto','refresh-timeout':'auto',action:'asset_download',
-   callback:t=>{if(!active())return;token=t;verificationStatus('passed','Verification passed');},
+   callback:t=>{if(!active())return;token=t;verificationStatus('passed','Verification passed');maybeAutoAudio();},
    'expired-callback':()=>{if(!active())return;token='';verificationStatus('waiting','Renewing verification…');},
    'error-callback':()=>{if(!active())return;token='';verificationStatus('error','Verification retrying automatically.');},
    'timeout-callback':()=>{if(!active())return;token='';verificationStatus('error','Verification timed out.');},
@@ -64,9 +88,9 @@ function queueVerification(delay=450,allowBusy=false){
  },delay);
 }
 async function start(){if(configLoading)return;configLoading=true;try{const r=await fetch('/api/config',{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('Configuration unavailable');config=await r.json();configReady=true;$('roblox-status').textContent=config.robloxConfigured?'Server key configured':'Server key unavailable';$('service-mode').textContent=config.enabled?'Live authorized downloads':'Remote downloads unavailable';if(config.enabled)queueVerification(0);else verificationStatus('error','Remote verification is not configured.');}catch(e){configReady=false;verificationStatus('error','Remote verification unavailable. Retry.');}finally{configLoading=false;check();}}
-window.addEventListener('load',start);
+window.addEventListener('load',()=>{start();scheduleAudioDetection();});
 $('retry').onclick=()=>{if(configReady&&config.enabled)queueVerification(0);else start();};
-input.addEventListener('input',()=>{const n=normalizeID(input.value);if(n&&input.value!==n)input.value=n;if(n!==lastAssetID){lastAssetID=n;clearAudioListen();$('asset-inspection').hidden=true;$('emote-info').hidden=true;$('expected-type').value='';queueVerification(450)}else check();});
+input.addEventListener('input',()=>{const n=normalizeID(input.value);if(n&&input.value!==n)input.value=n;if(n!==lastAssetID){lastAssetID=n;clearAudioListen();$('asset-inspection').hidden=true;$('emote-info').hidden=true;$('expected-type').value='';$('error-text').textContent='';if(!$('error').hidden)state('');scheduleAudioDetection();queueVerification(450)}else check();});
 function state(s){for(const x of ['loading','error','result'])$(x).hidden=x!==s}
 function error(e){$('error-text').textContent=e.message||String(e);state('error')}
 
@@ -101,7 +125,7 @@ async function remoteName(id){try{const r=await fetch('/api/metadata?id='+encode
 let linkedAnimation=null;
 function displayEmote(title,message,id=null,linked=null){$('emote-info').hidden=false;$('emote-title').textContent=title;$('emote-text').textContent=message;linkedAnimation=linked;$('emote-linked').hidden=!linked;$('emote-market').hidden=!id;if(id)$('emote-market').href='https://www.roblox.com/catalog/'+encodeURIComponent(id)}
 $('emote-linked').onclick=()=>{if(!linkedAnimation||busy||cloudBusy)return;input.value=linkedAnimation;input.dispatchEvent(new Event('input',{bubbles:true}));input.focus()};
-async function show(blob,name,remote=false){let ext=await identify(blob,name);const animation=await inspectAnimation(blob,ext);$('animation-note').hidden=!animation.note;$('animation-note').textContent=animation.note||'';if(animation.linked)displayEmote('Animation reference','Linked animation ID: '+animation.linked+'. Select it to check download access.',null,animation.linked);current={blob,name:remote?safeBase(name):fileBase(name),ext};if(url)URL.revokeObjectURL(url);const mime={mp3:'audio/mpeg',ogg:'audio/ogg',wav:'audio/wav',flac:'audio/flac',m4a:'audio/mp4',webm:'audio/webm',png:'image/png',jpg:'image/jpeg',gif:'image/gif',webp:'image/webp',mp4:'video/mp4'}[ext];if(mime)blob=blob.slice(0,blob.size,mime);url=URL.createObjectURL(blob);$('asset-name').textContent=current.name+'.'+ext;$('asset-meta').replaceChildren(...[ext.toUpperCase(),(blob.size/1024).toFixed(1)+' KB','Authorized / local'].map(t=>{let el=document.createElement('span');el.textContent=t;return el}));let mesh=['mesh','obj','glb','fbx'].includes(ext),anim=['keyframe','curve','binary-curve'].includes(animation.kind)||['glb','fbx'].includes(ext),audio=['wav','ogg','mp3','flac','m4a','webm'].includes(ext),image=isImage(ext);$('format-label').hidden=image;$('format').hidden=image;if(image){current.name=fileBase(current.name);$('asset-name').textContent=current.name+'.png';}$('mesh-open').hidden=!mesh;$('anim-open').hidden=!anim;$('audio-preview').hidden=!audio;$('image-preview').hidden=!image;$('audio').pause();$('audio').removeAttribute('src');if(audio)$('audio').src=url;if(image)$('image').src=url;const formats=image?['PNG']:['Original ('+ext.toUpperCase()+')',...(mesh?['OBJ','GLB']:[]),...(anim&&!mesh?['GLB']:[]),...(audio&&ext!=='wav'?['WAV']:[]),...(audio&&ext!=='mp3'?['MP3']:[])];$('format').replaceChildren(...formats.map((f,i)=>new Option(f,image?(ext==='png'?'original':'PNG'):i===0?'original':f)));$('cloud-tools').hidden=!audio||!config.cloudConvertConfigured;$('cloud-result').hidden=true;$('cloud-status').textContent=audio&&blob.size>2*1024*1024?'Cloud conversion limit: 2 MB. Use local conversion.':'';check();state('result')}
+async function show(blob,name,remote=false){let ext=await identify(blob,name);const animation=await inspectAnimation(blob,ext);$('animation-note').hidden=!animation.note;$('animation-note').textContent=animation.note||'';if(animation.linked)displayEmote('Animation reference','Linked animation ID: '+animation.linked+'. Select it to check download access.',null,animation.linked);current={blob,name:remote?safeBase(name):fileBase(name),ext};if(url)URL.revokeObjectURL(url);const mime={mp3:'audio/mpeg',ogg:'audio/ogg',wav:'audio/wav',flac:'audio/flac',m4a:'audio/mp4',webm:'audio/webm',png:'image/png',jpg:'image/jpeg',gif:'image/gif',webp:'image/webp',mp4:'video/mp4'}[ext];if(mime)blob=blob.slice(0,blob.size,mime);if(['wav','ogg','mp3','flac','m4a','webm'].includes(ext)){clearAudioListen();$('emote-info').hidden=true;$('error-text').textContent='';}url=URL.createObjectURL(blob);$('asset-name').textContent=current.name+'.'+ext;$('asset-meta').replaceChildren(...[ext.toUpperCase(),(blob.size/1024).toFixed(1)+' KB','Authorized / local'].map(t=>{let el=document.createElement('span');el.textContent=t;return el}));let mesh=['mesh','obj','glb','fbx'].includes(ext),anim=['keyframe','curve','binary-curve'].includes(animation.kind)||['glb','fbx'].includes(ext),audio=['wav','ogg','mp3','flac','m4a','webm'].includes(ext),image=isImage(ext);$('format-label').hidden=image;$('format').hidden=image;if(image){current.name=fileBase(current.name);$('asset-name').textContent=current.name+'.png';}$('mesh-open').hidden=!mesh;$('anim-open').hidden=!anim;$('audio-preview').hidden=!audio;$('image-preview').hidden=!image;$('audio').pause();$('audio').removeAttribute('src');if(audio)$('audio').src=url;if(image)$('image').src=url;const formats=image?['PNG']:['Original ('+ext.toUpperCase()+')',...(mesh?['OBJ','GLB']:[]),...(anim&&!mesh?['GLB']:[]),...(audio&&ext!=='wav'?['WAV']:[]),...(audio&&ext!=='mp3'?['MP3']:[])];$('format').replaceChildren(...formats.map((f,i)=>new Option(f,image?(ext==='png'?'original':'PNG'):i===0?'original':f)));$('cloud-tools').hidden=!audio||!config.cloudConvertConfigured;$('cloud-result').hidden=true;$('cloud-status').textContent=audio&&blob.size>2*1024*1024?'Cloud conversion limit: 2 MB. Use local conversion.':'';check();state('result')}
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function renewDownloadVerification(){
  queueVerification(0,true);
@@ -135,12 +159,13 @@ async function requestAssetWithRetry(id,expectedType){
 $('download-form').onsubmit=async e=>{
  e.preventDefault();if(busy||cloudBusy||!config.enabled||!token)return;
  const id=normalizeID(input.value);if(!id||!config.robloxConfigured)return;
- let expectedType=$('expected-type').value;
+ autoAttempted=id;clearAudioListen();$('error-text').textContent='';
+  let expectedType=$('expected-type').value;
  $('emote-info').hidden=true;input.value=id;busy=true;check();state('loading');
  $('loading').querySelector('p').textContent='Verifying asset security level';
  try{
   $('loading').querySelector('p').textContent='Detecting asset type…';
-  let info=await lookupEmote(id).catch(()=>null);
+  let info=detectedAudio?.id===id?detectedAudio:await lookupEmote(id).catch(()=>null);
   if(info?.assetTypeId===3)expectedType='Audio';
   if(!info){
    try{const r=await fetch('/api/metadata?id='+encodeURIComponent(id),{signal:AbortSignal.timeout(4500),cache:'no-store'});if(r.ok){const j=await r.json();if(/^(audio|sound|3)$/i.test(String(j.type||'')))info={kind:'Audio',assetTypeId:3,name:j.name||'Audio '+id};if(info?.assetTypeId===3)expectedType='Audio'}}catch{}
@@ -170,7 +195,7 @@ if(listenButton){
  listenButton.onclick=async()=>{
   const id=normalizeID(input.value);
   if(busy||cloudBusy||!config.enabled||!token||!/^[1-9]\d{0,19}$/.test(id))return;
-  clearAudioListen();$('audio').pause();busy=true;check();state('');$('emote-info').hidden=true;
+  autoAttempted=id;clearAudioListen();$('audio').pause();busy=true;check();state('');$('emote-info').hidden=true;
   const panel=$('listen-panel'),player=$('listen-player'),status=$('listen-status');
   panel.hidden=false;$('listen-title').textContent='Audio '+id;$('listen-store').href='https://create.roblox.com/store/asset/'+id;
   status.textContent='Looking for an available audio preview…';
@@ -190,7 +215,7 @@ if(listenButton){
 $('public-audio-download').onclick=async()=>{
  const id=normalizeID(input.value);
  if(busy||cloudBusy||!config.enabled||!token||!/^[1-9]\d{0,19}$/.test(id))return;
- busy=true;check();state('loading');
+ autoAttempted=id;clearAudioListen();busy=true;check();state('loading');
  $('emote-info').hidden=true;
  $('loading').querySelector('p').textContent='Checking anonymous public audio delivery…';
  try{
@@ -212,7 +237,7 @@ $('public-audio-download').onclick=async()=>{
  }catch(e){error(e)}
  finally{busy=false;queueVerification(0);}
 };
-$('local').onchange=async()=>{try{let f=$('local').files[0];if(!f)return;if(f.size>20*1024*1024)throw Error('Local file limit: 20 MB');await show(f,f.name);$('local-status').textContent='Local file loaded';}catch(e){error(e)}};
+$('local').onchange=async()=>{try{let f=$('local').files[0];if(!f)return;autoAttempted=normalizeID(input.value);if(f.size>20*1024*1024)throw Error('Local file limit: 20 MB');await show(f,f.name);$('local-status').textContent='Local file loaded';}catch(e){error(e)}};
 $('bulk-link').onclick=()=>{const panel=$('local-workbench');panel.open=true;panel.scrollIntoView({behavior:'smooth',block:'nearest'});};$('open-local').onclick=()=>{const panel=$('local-workbench');panel.open=true;$('local').click();};
 $('zip').onclick=async()=>{try{let f=[...$('bulk').files];if(!f.length||f.length>500||f.reduce((s,x)=>s+x.size,0)>100*1024*1024)throw Error('Select 1–500 files, up to 100 MB total');$('zip').disabled=true;$('local-status').textContent='Creating ZIP…';let {zipSync}=await import('https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js'),data=Object.create(null);for(let i=0;i<f.length;i++)data[(i+1)+'-'+f[i].name.replace(/[^a-zA-Z0-9._-]/g,'_')]=new Uint8Array(await f[i].arrayBuffer());save(new Blob([zipSync(data,{level:0})],{type:'application/zip'}),'rbxdl-local.zip');$('local-status').textContent='ZIP saved';}catch(e){$('local-status').textContent=e.message}finally{$('zip').disabled=false}};
 function wav(buf){let ch=buf.numberOfChannels,n=buf.length,ab=new ArrayBuffer(44+n*ch*2),d=new DataView(ab),s=(o,t)=>[...t].forEach((x,i)=>d.setUint8(o+i,x.charCodeAt(0)));s(0,'RIFF');d.setUint32(4,ab.byteLength-8,true);s(8,'WAVE');s(12,'fmt ');d.setUint32(16,16,true);d.setUint16(20,1,true);d.setUint16(22,ch,true);d.setUint32(24,buf.sampleRate,true);d.setUint32(28,buf.sampleRate*ch*2,true);d.setUint16(32,ch*2,true);d.setUint16(34,16,true);s(36,'data');d.setUint32(40,n*ch*2,true);let arr=Array.from({length:ch},(_,i)=>buf.getChannelData(i));for(let i=0;i<n;i++)for(let j=0;j<ch;j++)d.setInt16(44+(i*ch+j)*2,Math.max(-1,Math.min(1,arr[j][i]))*32767,true);return new Blob([ab],{type:'audio/wav'})}
