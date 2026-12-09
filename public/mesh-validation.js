@@ -44,7 +44,7 @@ export function checkGLB(buffer,expected){
  const prim=j.meshes?.flatMap(m=>m.primitives)||[];
  if(prim.length!==1)throw Error('Unexpected primitive count in static mesh export');
  const p=prim[0],a=j.accessors;
- if((p.mode??4)!==4||a?.[p.attributes.POSITION]?.count!==expected.vertices||a?.[p.indices]?.count!==expected.triangles*3)throw Error('GLB geometry count changed during export');
+ if((p.mode??4)!==4||a?.[p.attributes.POSITION]?.count!==expected.vertices||(p.indices===undefined?a?.[p.attributes.POSITION]?.count:a?.[p.indices]?.count)!==expected.triangles*3)throw Error('GLB geometry count changed during export');
  for(const [key,semantic] of [['normal','NORMAL'],['uv','TEXCOORD_0'],['color','COLOR_0'],['tangent','TANGENT']])if(expected.attributes.includes(key)&&a?.[p.attributes[semantic]]?.count!==expected.vertices)throw Error('GLB lost '+key+' attribute');
  return true;
 }
