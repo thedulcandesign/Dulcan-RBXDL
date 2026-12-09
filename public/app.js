@@ -65,7 +65,7 @@ async function detectSource(id){
   const title=document.createElement('strong');title.textContent=j.name||('Audio '+id);title.style.display='block';
   const line=document.createElement('span');line.textContent=(j.creator?.type==='Group'?'Group: ':'Creator: ')+(j.creator?.name||'Unknown')+(j.duration?' · '+j.duration+'s':'')+(j.origin?' · '+j.origin:'');
   panel.replaceChildren(title,line);
-  if(!j.playable){const note=document.createElement('em');note.style.display='block';note.textContent='Public delivery not confirmed. An explicitly authorized context may be used with approved server credentials.';panel.append(note);ensurePlaceField()}
+  if(!j.playable){const note=document.createElement('em');note.style.display='block';note.textContent=j.deliveryStatus===403||j.deliveryStatus===401?'Roblox did not grant public download access. Check audio permissions.':j.deliveryStatus===404?'Audio not found by public delivery.':j.deliveryStatus===408?'Public delivery timed out. Try again.':'Public delivery not confirmed (HTTP '+(j.deliveryStatus||'unknown')+').';panel.append(note);ensurePlaceField()}
  }catch(e){if(active())panel.textContent=e.message}
  finally{if(sourceController===controller)sourceController=null}
 }
@@ -243,9 +243,9 @@ if(listenButton){
   panel.hidden=false;$('listen-title').textContent='Audio '+id;$('listen-store').href='https://create.roblox.com/store/asset/'+id;
   status.textContent='Looking for an available audio preview…';
   try{
-   try{const m=await fetch('/api/metadata?id='+encodeURIComponent(id),{cache:'no-store',signal:AbortSignal.timeout(4500)});if(m.ok){const j=await m.json();if(j.type&&!/^(audio|sound|3)$/i.test(String(j.type)))throw Object.assign(Error('This asset is not audio.'),{notAudio:true});if(j.name)$('listen-title').textContent=j.name}}catch(e){if(e.notAudio)throw e}
+   try{const m=await fetch('/api/metadata?id='+encodeURIComponent(id),{cache:'no-store',signal:AbortSignal.timeout(4500)});if(m.ok){const j=await m.json();if(j.name)$('listen-title').textContent=j.name}}catch{}
    const r=await fetch('/api/audio',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({audioId:id,token,preview:true,ctx:contextTokens()}),cache:'no-store',signal:AbortSignal.timeout(40000)});
-   if(!r.ok){if(r.status===403)ensurePlaceField();if(r.status===401||r.status===403||r.status===404)throw Error('Roblox did not provide playable public audio. Add the placeId of the experience where it is used, or check the Creator Store preview.');const j=await r.json().catch(()=>({}));throw Error(j.error||'Audio preview unavailable.');}
+   if(!r.ok){if(r.status===403)ensurePlaceField();const j=await r.json().catch(()=>({}));throw Error(j.error||'Audio preview unavailable (HTTP '+r.status+').');}
    recordarPlace(r);
    const blob=await r.blob(),ext=await identify(blob,'audio');const mime={ogg:'audio/ogg',mp3:'audio/mpeg',wav:'audio/wav',flac:'audio/flac',m4a:'audio/mp4',webm:'audio/webm'}[ext];if(!mime)throw Error('Unsupported audio format.');
    listenUrl=URL.createObjectURL(blob.slice(0,blob.size,mime));player.src=listenUrl;player.hidden=false;status.textContent='Audio ready. Press play to listen.';registerPersonalLoad();
