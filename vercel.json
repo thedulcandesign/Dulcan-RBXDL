@@ -1,6 +1,6 @@
 {
   "framework": null,
-  "buildCommand": "for f in api/download-audio.js api/audio.js api/audio-detect.js lib/access-context.js public/app.js public/viewer.js public/mesh-decoder.js public/mesh-quality.js; do node --check \"$f\" || exit 1; done",
+  "buildCommand": "for f in api/*.js lib/*.js public/*.js; do node --check \"$f\" || exit 1; done && node tests/mesh-validation.test.js",
   "installCommand": "",
   "outputDirectory": "public",
   "cleanUrls": true,
