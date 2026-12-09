@@ -189,7 +189,7 @@ async function parse(blob,ext){if(!blob||blob.size>20*1024*1024)throw Error('Max
 function glb(obj,animations=[]){return new Promise((resolve,reject)=>new GLTFExporter().parse(obj,b=>resolve(new Blob([b],{type:'model/gltf-binary'})),reject,{binary:true,animations,maxTextureSize:Infinity}))}
 function download(blob,name){let a=document.createElement('a'),u=URL.createObjectURL(blob);a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),2000)}
 async function exportMesh(root,format,name,animations=[]){
- const expected=root.isMesh&&root.geometry?.userData?.robloxMeshVersion&&root.geometry.index?geometryReport(root.geometry):null;
+ const g=root.geometry;const expected=root.isMesh&&g?.userData?.robloxMeshVersion?(g.index?geometryReport(g):{vertices:g.getAttribute('position').count,triangles:g.getAttribute('position').count/3,attributes:Object.keys(g.attributes)}):null;
  if(format==='OBJ-ZIP')return objPackage(root,name);
  if(format==='OBJ'){
   const content=new OBJExporter().parse(root);
@@ -205,8 +205,8 @@ async function exportPreview(format){
  if(!object)throw Error('No model loaded');
  if(optimization?.busy)throw Error('Wait for optimization to finish.');
  const target=object;
- // Display modes must not change export visibility or material wireframe state.
- leavePointMode();
+ // Export surfaces, never the temporary wireframe/points visualization.
+ if($('mode').value!=='Solid'&&target.isMesh&&originalGeometry){$('mode').value='Solid';setDisplayMode();}
  return exportMesh(target,format,modelName,clips);
 }
 export async function convert(blob,ext,format,name){
