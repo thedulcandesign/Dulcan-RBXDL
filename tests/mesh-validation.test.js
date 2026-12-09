@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import {lodRange,readLOD,geometryReport,checkGLB} from '../public/mesh-validation.js';
+assert.equal(lodRange([0,0],2845,0),2845);
+assert.equal(lodRange([0,100,150],150,3),100);
+assert.equal(lodRange([],20),20);
+assert.throws(()=>lodRange([0,100,140],150,3));
+assert.throws(()=>lodRange([0,100,90,150],150,3));
+assert.throws(()=>lodRange([0,0],150,3));
+const v=new DataView(new ArrayBuffer(15));v.setUint32(3,2,true);assert.equal(readLOD(v,{begin:0,size:15,version:1},2845),2845);assert.throws(()=>readLOD(v,{begin:0,size:14,version:1},2845));
+const attribute=(array,itemSize)=>({array,itemSize,count:array.length/itemSize,getX:i=>array[i*itemSize],getY:i=>array[i*itemSize+1],getZ:i=>array[i*itemSize+2]});
+const p=attribute(new Float32Array([0,0,0,1,0,0,0,1,0]),3),n=attribute(new Float32Array([0,0,1,0,0,1,0,0,1]),3);
+const attrs={position:p,normal:n};const g={attributes:attrs,getAttribute:k=>attrs[k],index:attribute(new Uint32Array([0,1,2]),1)};
+assert.equal(geometryReport(g).triangles,1);assert.equal(geometryReport(g).usedVertices,3);g.index=attribute(new Uint32Array([0,1,3]),1);assert.throws(()=>geometryReport(g));
+g.index=attribute(new Uint32Array([0,1,2]),1);const j={meshes:[{primitives:[{attributes:{POSITION:0,NORMAL:1},indices:2}]}],accessors:[{count:3},{count:3},{count:3}]};const str=JSON.stringify(j),bytes=new TextEncoder().encode(str+' '.repeat((4-str.length%4)%4)),b=new ArrayBuffer(20+bytes.length),d=new DataView(b);d.setUint32(0,0x46546c67,true);d.setUint32(4,2,true);d.setUint32(8,b.byteLength,true);d.setUint32(12,bytes.length,true);d.setUint32(16,0x4e4f534a,true);new Uint8Array(b,20).set(bytes);assert.equal(checkGLB(b,geometryReport(g)),true);assert.throws(()=>checkGLB(b,{...geometryReport(g),triangles:2}));
+console.log('Mesh validation: synthetic LOD, attributes, invalid indices and GLB checks passed.');
