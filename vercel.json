@@ -1,6 +1,6 @@
 {
   "framework": null,
-  "buildCommand": "for f in api/*.js lib/*.js public/*.js; do node --check \"$f\" || exit 1; done && node tests/mesh-validation.test.js",
+  "buildCommand": "for f in api/*.js lib/*.js public/*.js; do node --check \"$f\" || exit 1; done && node tests/mesh-validation.test.js && node tests/audio-delivery.test.js",
   "installCommand": "",
   "outputDirectory": "public",
   "cleanUrls": true,
