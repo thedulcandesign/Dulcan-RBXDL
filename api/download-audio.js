@@ -2,7 +2,7 @@ import {incrementResourceCount} from '../lib/resource-counter.js';
 // Public delivery first; server credentials are used only for explicitly approved audio.
 import {detectAudio,isApprovedAudioId} from '../lib/audio-core.js';
 import {decodeAudioPayload} from '../lib/audio-compression.js';
-import {resolve, expandContext, contextTokens} from '../lib/access-context.js';
+import {resolve, expandContext, contextTokens, trustedDeliveryURL} from '../lib/access-context.js';
 
 const LIMIT = 4 * 1024 * 1024;
 const REDIRECT = new Set([301, 302, 303, 307, 308]);
@@ -60,7 +60,7 @@ function upstreamError(status, context) {
 async function bytes(r, max) {
   if (Number(r.headers.get('content-length')) > max) {
     await discard(r);
-    reject(413, 'File exceeds the 4 MB download limit.');
+    reject(413, 'Response exceeds the '+Math.round(max/1024)+' KB limit.');
   }
   if (!r.body) reject(502, 'Empty Roblox response.');
   const reader = r.body.getReader();
@@ -217,6 +217,7 @@ export default async function (req, res) {
     if (publicResult.status === 429) upstreamError(429, 'Delivery');
     if (publicResult.status === 415) reject(415, 'The requested asset is not audio.');
     let location = publicResult.location || null;
+    let locations = publicResult.locations || [];
     let usedPlace = null;
     let usedOrigin = publicResult.label || null;
     let usedAuth = false;
@@ -235,6 +236,7 @@ export default async function (req, res) {
             const auth = await tryAuthenticated(audioId, apiKey, p, authSignal);
             if (auth?.location) {
               location = auth.location;
+              locations = [location];
               usedAuth = true;
               usedOrigin = 'api key';
               if (p) usedPlace = p;
@@ -254,13 +256,27 @@ export default async function (req, res) {
       if (publicResult.status === 404) upstreamError(404, 'Delivery');
       if (publicResult.status === 408) reject(504, 'Roblox delivery timed out.');
       if (publicResult.status >= 500) upstreamError(publicResult.status, 'Delivery');
-      reject(403, 'Roblox denied public delivery. Check the audio permissions in Creator Dashboard.');
+      reject(403, 'Roblox did not grant public download access to this audio. Check its permissions in Creator Dashboard.');
     }
 
-    const {data, contentType} = await fetchCdn(location, signal);
-    const format = detectAudio(data, contentType);
-    if (!format) reject(415, 'Unsupported audio format returned by Roblox.');
-    await incrementResourceCount();
+    let data, format, lastError;
+    // Other URLs in the same authorized response are delivery alternatives, not new access contexts.
+    for (const candidate of locations.length ? locations : [location]) {
+      try {
+        if (!trustedDeliveryURL(candidate)) reject(502, 'Roblox returned an unrecognized download host.');
+        const received = await fetchCdn(candidate, signal);
+        format = detectAudio(received.data, received.contentType);
+        if (!format) reject(415, 'Unsupported audio format returned by Roblox.');
+        data = received.data;
+        break;
+      } catch (e) {
+        lastError = e;
+        // Stop on access denials, rate limits, size errors and aborts.
+        if (!(e instanceof DownloadError) || ![404,415,502].includes(e.status)) throw e;
+      }
+    }
+    if (!data) throw lastError || new DownloadError(502, 'No audio received.');
+    await incrementResourceCount().catch(()=>{});
     res.setHeader('Content-Type', format.mime);
     res.setHeader(
       'Content-Disposition',
